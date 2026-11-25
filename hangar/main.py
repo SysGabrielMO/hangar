@@ -170,14 +170,18 @@ def index(request: Request, kind: str = "", state: str = "", q: str = "", module
     # las visibles con el filtro, porque «Preparar clase» actúa sobre el módulo
     # completo.
     host = host_stats()
-    alloc_mem = sum(m.memory_mib for m in machines) * 2**20
-    alloc_vcpus = sum(m.vcpus for m in machines)
+    # Las de OpenStack no corren en este equipo: no cuentan para su RAM
+    local = [m for m in machines if not getattr(DRIVERS.get(m.kind), "remote", False)]
+    alloc_mem = sum(m.memory_mib for m in local) * 2**20
+    alloc_vcpus = sum(m.vcpus for m in local)
     alloc_pct = round(alloc_mem / host["mem_total"] * 100) if host["mem_total"] else 0
     module_res = {}
     for m in machines:
         key = meta_of(m).module
         res = module_res.setdefault(key, {"count": 0, "mem": 0, "vcpus": 0.0, "need": 0})
         res["count"] += 1
+        if getattr(DRIVERS.get(m.kind), "remote", False):
+            continue
         res["mem"] += m.memory_mib * 2**20
         res["vcpus"] += m.vcpus
         if m.state == "stopped":
@@ -292,7 +296,7 @@ def _overview(driver, kind: str, machine) -> dict:
         tasks["disks"] = lambda: driver.disks(machine_id)
     if not driver.no_snapshots_reason:
         tasks["snaps"] = lambda: driver.snapshots(machine_id)
-    if machine.state == "running":
+    if machine.state == "running" and driver.live_usage:
         tasks["usage"] = lambda: metrics.sample(kind, machine_id)
 
     def run(item):
@@ -311,6 +315,7 @@ def _overview(driver, kind: str, machine) -> dict:
         "snap_count": len(snaps) if snaps is not None else None,
         "last_snap": max(snaps, key=lambda snap: snap.created) if snaps else None,
         "usage": result.get("usage"),
+        "ssh": driver.ssh_hint(machine) if hasattr(driver, "ssh_hint") else "",
     }
 
 
@@ -325,8 +330,7 @@ def detail(request: Request, kind: str, machine_id: str, tab: str = "info",
 
     if tab in SETTINGS_SECTIONS:          # enlaces antiguos: ?tab=edit, config o delete
         tab, sec = "settings", tab
-    visible_tabs = (TABS if kind == "kvm"
-                    else {key: value for key, value in TABS.items() if key != "disks"})
+    visible_tabs = {key: value for key, value in TABS.items() if key not in driver.hidden_tabs}
     if tab not in visible_tabs:
         tab = "info"
 
@@ -544,13 +548,41 @@ async def delete(request: Request, kind: str, machine_id: str):
         name = driver.get(machine_id).name
         if values.get("confirm_name", "").strip() != name:
             raise DriverError(f"Para confirmar escribe exactamente «{name}».")
+        if driver.slow_delete:
+            # OpenStack tarda en borrar (IPs, instancia, volúmenes): va como tarea
+            def work(log):
+                driver.delete(machine_id, values, log)
+                _forget_machine(kind, machine_id)
+                return ""
+            job = jobs.submit(kind, f"Borrar {driver.label} «{name}»", work, link="/")
+            return RedirectResponse(f"/jobs/{job.id}", status_code=303)
         notes = driver.delete(machine_id, values)
     except DriverError as e:
         return back(kind, machine_id, "delete", error=str(e))
+    _forget_machine(kind, machine_id)
+    return RedirectResponse(f"/?msg={quote(' '.join(notes))}", status_code=303)
+
+
+def _forget_machine(kind: str, machine_id: str) -> None:
+    """Quita lo que Hangar guarda de una máquina borrada."""
     db.delete_meta(kind, machine_id)
     db.delete_iface_ips(kind, machine_id)
     metrics.forget(kind, machine_id)
-    return RedirectResponse(f"/?msg={quote(' '.join(notes))}", status_code=303)
+
+
+@app.get("/m/{kind}/{machine_id}/webconsole")
+def web_console(kind: str, machine_id: str):
+    """Consola web de la nube (noVNC de OpenStack): se pide un enlace nuevo cada vez."""
+    driver = driver_or_404(kind)
+    if not hasattr(driver, "console_url"):
+        raise HTTPException(404, "Este tipo de máquina no tiene consola web.")
+    try:
+        url = driver.console_url(machine_id)
+    except DriverError as e:
+        return back(kind, machine_id, "info", error=str(e))
+    if not url.startswith(("https://", "http://")):
+        raise HTTPException(502, "OpenStack devolvió una dirección de consola rara.")
+    return RedirectResponse(url, status_code=303)
 
 
 POWER_WAIT = 1.0      # segundos que se espera una acción antes de dejarla en segundo plano

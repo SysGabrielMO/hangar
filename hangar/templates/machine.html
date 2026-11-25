@@ -53,7 +53,11 @@
     {% if meta.description %}<p class="lead">{{ meta.description }}</p>{% endif %}
   </div>
   <div class="actions">
-    {% if m.state == "running" %}
+    {% if m.state == "running" and not driver.has_terminal %}
+    <a class="btn" href="{{ base_url }}/webconsole" target="_blank" rel="noopener"
+       title="Abre la consola web (noVNC) de OpenStack en otra pestaña">{{ icon("terminal") }}<span>Consola web</span>{{ icon("external") }}</a>
+    {% endif %}
+    {% if m.state == "running" and driver.has_terminal %}
     <button class="btn" type="button" id="console-toggle" aria-expanded="false"
             data-console-url="{{ base_url }}/console/ws"
             title="Abrir u ocultar la consola sin salir de la ficha">{{ icon("terminal") }}<span>Consola</span></button>
@@ -131,6 +135,10 @@
       </li>
       {% endfor %}
     </ul>
+    {% if ov.ssh %}
+    <div class="ov-ssh"><span class="muted small">Entrar por SSH</span>
+      <button class="copy" type="button" data-copy="{{ ov.ssh }}" title="Copiar el comando">{{ ov.ssh }}{{ icon("copy") }}</button></div>
+    {% endif %}
     {% else %}
     <div class="empty-state compact">
       {{ icon("network") }}<p>No está conectada a ninguna red.</p>
@@ -139,6 +147,7 @@
     {% endif %}
   </section>
 
+  {% if driver.live_usage %}
   <section class="card ov-card">
     <h2>{{ icon("activity") }}Consumo {% if m.state == "running" %}<a class="card-link" href="{{ base_url }}?tab=metrics">Ver gráficas</a>{% endif %}</h2>
     {% if m.state == "running" %}
@@ -166,6 +175,7 @@
     </div>
     {% endif %}
   </section>
+  {% endif %}
 
   {% if m.kind == "kvm" %}
   <section class="card ov-card">
@@ -307,11 +317,13 @@
           Anótala abajo para que aparezca siempre.</p>
         {% endif %}
       </div>
+      {% if iface_fields %}
       <form method="post" action="{{ base_url }}/network/{{ i.key | urlencode }}/remove"
             data-confirm-title="Quitar la interfaz" data-confirm="Se desconecta de «{{ i.network }}» y se quita de la máquina."
             data-confirm-label="Quitar" data-confirm-danger>
         <button class="btn small danger subtle">{{ icon("trash") }} Quitar</button>
       </form>
+      {% endif %}
     </div>
     <details class="fold">
       <summary>{{ ("IP anotada: " ~ i.defined_ip) if i.defined_ip else "Anotar la IP" }}</summary>
@@ -350,6 +362,7 @@
   {% endfor %}
 </section>
 
+{% if iface_fields %}
 <form class="card edit-form" method="post" action="{{ base_url }}/network/add">
   <h2>{{ icon("plus") }}Añadir interfaz</h2>
   {{ render_fields(iface_fields) }}
@@ -358,6 +371,7 @@
     <a class="muted small" href="/networks">Ver todas las redes →</a>
   </div>
 </form>
+{% endif %}
 </div>
 {% endif %}
 
@@ -583,7 +597,7 @@ sudo systemctl enable --now qemu-guest-agent</pre>
     {% else %}
     <form class="card edit-form danger-zone" method="post" action="{{ base_url }}/delete">
       <h2>{{ icon("trash") }}Borrar {{ m.name }}</h2>
-      {% if m.state != "stopped" %}
+      {% if m.state != "stopped" and driver.delete_needs_stop %}
       <div class="alert warn">{{ icon("alert") }}<span>Está {{ "encendida" if m.state == "running" else "pausada" }}: apágala antes de borrarla.</span></div>
       {% endif %}
       <div class="plan">
@@ -604,7 +618,7 @@ sudo systemctl enable --now qemu-guest-agent</pre>
         <input id="f-confirm" name="confirm_name" autocomplete="off" required>
       </div>
       <div class="form-foot">
-        <button class="btn danger-solid" {{ "disabled" if m.state != "stopped" }}>{{ icon("trash") }} Borrar para siempre</button>
+        <button class="btn danger-solid" {{ "disabled" if m.state != "stopped" and driver.delete_needs_stop }}>{{ icon("trash") }} Borrar para siempre</button>
         <span class="muted small">No se puede deshacer.</span>
       </div>
     </form>
@@ -613,7 +627,7 @@ sudo systemctl enable --now qemu-guest-agent</pre>
 </div>
 {% endif %}
 
-{% if m.state == "running" %}
+{% if m.state == "running" and driver.has_terminal %}
 <section class="console-drawer" id="console-drawer" hidden aria-label="Consola de {{ m.name }}">
   <div class="console-drawer-resize" id="console-drawer-resize" role="separator"
        aria-orientation="horizontal" aria-label="Redimensionar la consola"

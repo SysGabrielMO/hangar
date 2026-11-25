@@ -27,6 +27,7 @@
   --kvm: #7c3aed;
   --lxc: #0891b2;
   --docker: #2563eb;
+  --openstack: #dc2626;
   --row-hover: #f5f7fb;
   --code-bg: #f1f4f8;
   --shadow: 0 1px 2px rgba(15, 23, 42, .05), 0 4px 14px rgba(15, 23, 42, .05);
@@ -53,7 +54,7 @@
     --danger: #f87171; --danger-soft: #3a1818; --ok: #4ade80; --ok-bg: #11301f;
     --ok-text: #86efac; --warn: #fbbf24; --warn-bg: #33270c; --warn-text: #fcd34d;
     --err-bg: #3a1818; --err-text: #fca5a5; --running: #4ade80; --stopped: #5b6679;
-    --kvm: #a78bfa; --lxc: #22d3ee; --docker: #60a5fa; --row-hover: #18202e;
+    --kvm: #a78bfa; --lxc: #22d3ee; --docker: #60a5fa; --openstack: #f87171; --row-hover: #18202e;
     --code-bg: #0a0e15; --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 4px 14px rgba(0, 0, 0, .25);
     --shadow-lg: 0 18px 50px rgba(0, 0, 0, .6);
     --side-bg: #0a0e15; --side-hover: #141b28; --side-active: #1b2540; --side-border: #1a2231;
@@ -67,7 +68,7 @@
   --danger: #f87171; --danger-soft: #3a1818; --ok: #4ade80; --ok-bg: #11301f;
   --ok-text: #86efac; --warn: #fbbf24; --warn-bg: #33270c; --warn-text: #fcd34d;
   --err-bg: #3a1818; --err-text: #fca5a5; --running: #4ade80; --stopped: #5b6679;
-  --kvm: #a78bfa; --lxc: #22d3ee; --docker: #60a5fa; --row-hover: #18202e;
+  --kvm: #a78bfa; --lxc: #22d3ee; --docker: #60a5fa; --openstack: #f87171; --row-hover: #18202e;
   --code-bg: #0a0e15; --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 4px 14px rgba(0, 0, 0, .25);
   --shadow-lg: 0 18px 50px rgba(0, 0, 0, .6);
   --side-bg: #0a0e15; --side-hover: #141b28; --side-active: #1b2540; --side-border: #1a2231;
@@ -239,6 +240,8 @@ label { font-weight: 600; font-size: 13.5px; }
 .ov-name { font-weight: 650; color: var(--text); }
 a.ov-name:hover { color: var(--accent); }
 .ov-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; text-align: right; }
+.ov-ssh .copy { white-space: nowrap; }
+.ov-ssh { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
 .ov-usage { display: grid; gap: 14px; }
 .ov-meter-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
 .ov-meter-head span { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
@@ -282,6 +285,7 @@ td.right, th.right { text-align: right; }
 .badge { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700; letter-spacing: .02em; background: var(--code-bg); color: var(--muted); }
 .badge.kvm { color: var(--kvm); background: color-mix(in srgb, var(--kvm) 13%, transparent); }
 .badge.lxc { color: var(--lxc); background: color-mix(in srgb, var(--lxc) 14%, transparent); }
+.badge.openstack { color: var(--openstack); background: color-mix(in srgb, var(--openstack) 13%, transparent); }
 .badge.docker { color: var(--docker); background: color-mix(in srgb, var(--docker) 13%, transparent); }
 .tag { display: inline-block; padding: 0 8px; font-size: 12px; line-height: 20px; border-radius: 999px; background: var(--code-bg); color: var(--muted); white-space: nowrap; }
 .tag.current { background: var(--accent-soft); color: var(--accent); font-weight: 600; }

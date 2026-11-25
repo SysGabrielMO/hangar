@@ -1,7 +1,12 @@
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 
-from hangar.main import app
+# Los tests nunca hablan con una nube de verdad, aunque haya clouds.yaml
+os.environ["HANGAR_OPENSTACK"] = "0"
+
+from hangar.main import app  # noqa: E402
 
 
 @pytest.fixture

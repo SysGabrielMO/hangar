@@ -6,11 +6,11 @@ import pytest
 
 from hangar import common, db, jobs, main, networks
 from hangar.drivers import DRIVERS
-from hangar.drivers.base import DeletePlan, DriverError, Field, Machine, Usage
+from hangar.drivers.base import DeletePlan, Driver, DriverError, Field, Machine, Usage
 from hangar.drivers.kvm import KvmDriver
 
 
-class FakeDriver:
+class FakeDriver(Driver):
     kind = "fake"
     label = "Fake"
     no_snapshots_reason = ""

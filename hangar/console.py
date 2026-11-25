@@ -35,7 +35,7 @@ def consoles_page(request: Request):
     catalog = [
         {"kind": m.kind, "id": m.id, "name": m.name, "label": DRIVERS[m.kind].label}
         for m in sorted(machines, key=lambda m: (m.kind, m.name.lower()))
-        if m.state == "running"
+        if m.state == "running" and DRIVERS[m.kind].has_terminal
     ]
     return templates.TemplateResponse(request, "consoles.html", {
         "catalog": catalog, "errors": errors,

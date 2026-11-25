@@ -1,0 +1,693 @@
+"""Instancias de OpenStack (la nube del instituto u otra cualquiera).
+
+Hace lo mismo que los scripts crear-vm-op.sh y borrar-vm-op.sh, pero desde la
+web: listar, arrancar/apagar, crear (imagen, flavor, volumen, red, grupos de
+seguridad, clave SSH, cloud-init e IP flotante) y borrar liberando las IPs
+flotantes y, si se quiere, los volúmenes.
+
+Credenciales: las de siempre, ~/.config/openstack/clouds.yaml. La nube que se
+usa es la de OS_CLOUD (o HANGAR_OS_CLOUD), y si no hay ninguna, «openstack».
+A diferencia de KVM, LXC y Docker, estas máquinas no corren en este equipo:
+no cuentan para la RAM del host y no hay terminal local, solo la consola web
+(noVNC) de OpenStack.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+from pathlib import Path
+
+from .base import (DeletePlan, Driver, DriverError, Field, Interface, Machine, Usage, User,
+                   human_bytes)
+
+CLOUD = os.environ.get("HANGAR_OS_CLOUD") or os.environ.get("OS_CLOUD") or "openstack"
+CLOUDINIT_DIR = Path(os.environ.get("HANGAR_CLOUDINIT_DIR")
+                     or os.environ.get("CLOUDINIT_DIR") or Path.home() / "cloudinit")
+API_TIMEOUT = 8             # segundos por petición: una nube caída no cuelga la portada
+RETRY_AFTER = 30            # tras un fallo de conexión, la lista no se reintenta hasta pasado este rato
+LIST_TTL = 8                # la lista se pide a la nube como mucho cada 8 s
+CATALOG_TTL = 300           # imágenes, flavors, redes… cambian poco
+BUILD_TIMEOUT = 15 * 60
+DELETE_TIMEOUT = 5 * 60
+SERVER_TTL = 3              # una instancia leída se reutiliza 3 s (la ficha la pide varias veces)
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
+
+STATES = {
+    "ACTIVE": "running", "REBOOT": "running", "HARD_REBOOT": "running",
+    "SHUTOFF": "stopped", "SHELVED": "stopped", "SHELVED_OFFLOADED": "stopped",
+    "PAUSED": "paused", "SUSPENDED": "paused",
+}
+STATUS_ES = {
+    "ACTIVE": "activa", "SHUTOFF": "apagada", "BUILD": "creándose", "REBOOT": "reiniciando",
+    "HARD_REBOOT": "reiniciando (forzado)", "PAUSED": "pausada", "SUSPENDED": "suspendida",
+    "SHELVED": "archivada", "SHELVED_OFFLOADED": "archivada", "ERROR": "en error",
+    "RESIZE": "cambiando de tamaño", "VERIFY_RESIZE": "esperando confirmar el tamaño",
+    "MIGRATING": "migrando", "DELETED": "borrada", "RESCUE": "en modo rescate",
+}
+USUARIOS_IMAGEN = {"debian": "debian", "ubuntu": "ubuntu", "rocky": "rocky",
+                   "fedora": "fedora", "cirros": "cirros", "alma": "almalinux"}
+
+
+def available() -> bool:
+    """¿Hay openstacksdk y una nube configurada? Si no, Hangar no enseña OpenStack."""
+    if os.environ.get("HANGAR_OPENSTACK", "1") == "0":
+        return False
+    try:
+        import openstack.config
+        return CLOUD in openstack.config.OpenStackConfig().get_cloud_names()
+    except Exception:           # noqa: BLE001 - sin SDK o con un clouds.yaml roto
+        return False
+
+
+def _err(e: Exception) -> str:
+    """Mensaje legible de una excepción del SDK (sin la traza HTTP entera)."""
+    text = getattr(e, "details", None) or str(e)
+    text = str(text).strip().splitlines()[0] if str(text).strip() else repr(e)
+    return text[:400]
+
+
+class OpenStackDriver(Driver):
+    kind = "openstack"
+    label = "OpenStack"
+    remote = True                    # no corre en este equipo
+    has_terminal = False             # solo consola web (noVNC)
+    live_usage = False               # la API no da el consumo a usuarios normales
+    hidden_tabs = ("metrics", "disks", "users")
+    delete_needs_stop = False        # se puede borrar encendida, como en el script
+    slow_delete = True               # borrar espera a OpenStack: va en segundo plano
+    no_snapshots_reason = ("Las instantáneas de OpenStack se guardan como imágenes del "
+                           "proyecto y Hangar todavía no las gestiona. Hazlas desde Horizon "
+                           "o con «openstack server image create».")
+
+    def __init__(self):
+        self._conn = None
+        self._conn_lock = threading.Lock()
+        self._list_lock = threading.Lock()
+        self._list_cache: tuple[float, list] = (0.0, [])
+        self._server_cache: dict[str, tuple[float, object]] = {}
+        self._list_error: tuple[float, str] = (0.0, "")
+        self._catalog: dict[str, tuple[float, object]] = {}
+
+    # --- Conexión y cachés -------------------------------------------------
+
+    def _c(self):
+        with self._conn_lock:
+            if self._conn is None:
+                try:
+                    import openstack
+                    self._conn = openstack.connect(cloud=CLOUD, api_timeout=API_TIMEOUT)
+                except Exception as e:      # noqa: BLE001
+                    raise DriverError(f"No se pudo configurar OpenStack ({CLOUD}): {_err(e)}") from e
+            return self._conn
+
+    def _call(self, fn, *args, **kwargs):
+        """Llama al SDK y convierte cualquier fallo en DriverError legible."""
+        try:
+            return fn(*args, **kwargs)
+        except DriverError:
+            raise
+        except Exception as e:              # noqa: BLE001
+            name = type(e).__name__
+            if name in ("ConnectFailure", "ConnectTimeout", "SSLError", "ConnectionError",
+                        "DiscoveryFailure") or "identity endpoints" in str(e):
+                raise DriverError("No se puede conectar con OpenStack: ¿hay conexión con la "
+                                  "nube (o la VPN del instituto)?") from e
+            if name in ("Unauthorized", "HttpException") and "401" in str(e):
+                raise DriverError("OpenStack rechaza las credenciales: revisa "
+                                  "~/.config/openstack/clouds.yaml.") from e
+            if name in ("NotFoundException", "ResourceNotFound"):
+                raise DriverError("No existe en OpenStack (¿la han borrado?).") from e
+            raise DriverError(f"OpenStack: {_err(e)}") from e
+
+    def _forget(self) -> None:
+        with self._list_lock:
+            self._list_cache = (0.0, [])
+            self._list_error = (0.0, "")
+            self._server_cache.clear()
+
+    def _cached(self, key: str, loader):
+        hit = self._catalog.get(key)
+        if hit and time.monotonic() - hit[0] < CATALOG_TTL:
+            return hit[1]
+        value = self._call(loader)
+        self._catalog[key] = (time.monotonic(), value)
+        return value
+
+    def _images(self) -> dict[str, str]:
+        """id → nombre de las imágenes (también las que ya no están activas)."""
+        return self._cached("images", lambda: {i.id: i.name for i in self._c().image.images()})
+
+    def _flavors(self):
+        return self._cached("flavors", lambda: sorted(
+            self._c().compute.flavors(), key=lambda f: (f.ram, f.disk, f.name)))
+
+    def _networks(self):
+        return self._cached("networks", lambda: list(self._c().network.networks()))
+
+    # --- Lista y ficha -------------------------------------------------------
+
+    def _servers(self) -> list:
+        with self._list_lock:
+            at, servers = self._list_cache
+            if servers and time.monotonic() - at < LIST_TTL:
+                return servers
+            failed_at, error = self._list_error
+            if error and time.monotonic() - failed_at < RETRY_AFTER:
+                raise DriverError(error)           # sin red con la nube: no esperar otra vez
+            try:
+                servers = self._call(lambda: list(self._c().compute.servers(details=True)))
+            except DriverError as e:
+                self._list_error = (time.monotonic(), str(e))
+                raise
+            self._list_error = (0.0, "")
+            self._list_cache = (time.monotonic(), servers)
+            return servers
+
+    def _server(self, machine_id: str):
+        """La instancia completa. Una ficha pide varias cosas de la misma instancia
+        a la vez (red, plan de borrado…): se guarda un par de segundos."""
+        with self._list_lock:
+            hit = self._server_cache.get(machine_id)
+            if hit and time.monotonic() - hit[0] < SERVER_TTL:
+                return hit[1]
+        compute = self._c().compute
+        if UUID_RE.match(machine_id):
+            server = self._call(compute.get_server, machine_id)
+        else:                                    # por nombre (enlaces escritos a mano)
+            found = self._call(compute.find_server, machine_id, ignore_missing=True)
+            if found is None:
+                raise DriverError(f"No existe la instancia «{machine_id}» en OpenStack.")
+            server = self._call(compute.get_server, found.id)
+        with self._list_lock:
+            self._server_cache[machine_id] = (time.monotonic(), server)
+        return server
+
+    @staticmethod
+    def _ips(server) -> tuple[list[str], list[str]]:
+        """(flotantes, fijas) de todas sus redes."""
+        floating, fixed = [], []
+        for addresses in (server.addresses or {}).values():
+            for a in addresses:
+                (floating if a.get("OS-EXT-IPS:type") == "floating" else fixed).append(a["addr"])
+        return floating, fixed
+
+    def _machine(self, server, images: dict[str, str]) -> Machine:
+        flavor = server.flavor or {}
+        ram = int(flavor.get("ram") or 0)
+        floating, fixed = self._ips(server)
+        status = server.status or "?"
+        image_id = (server.image or {}).get("id") if server.image else None
+        image = images.get(image_id, "") if image_id else "arranca desde volumen"
+        m = Machine(
+            kind=self.kind, id=server.id, name=server.name,
+            state=STATES.get(status, "unknown"),
+            cpus=str(flavor.get("vcpus") or "?"), vcpus=float(flavor.get("vcpus") or 0),
+            memory=human_bytes(ram * 2**20) if ram else "?", memory_mib=ram,
+            ips=floating + fixed, raw_label="Datos de OpenStack (JSON)",
+        )
+        disk = int(flavor.get("disk") or 0)
+        m.sections["General"] = [
+            ("ID", server.id),
+            ("Estado en OpenStack", f"{status} ({STATUS_ES.get(status, '—')})"
+                                    + (f" · {server.task_state}" if server.task_state else "")),
+            ("Imagen", image or image_id or "—"),
+            ("Flavor", flavor.get("original_name") or flavor.get("name") or "?"),
+            ("Zona", server.availability_zone or "—"),
+            ("Creada", (server.created_at or "").replace("T", " ").replace("Z", "")),
+            ("Par de claves", server.key_name or "ninguno"),
+            ("Grupos de seguridad", ", ".join(sorted({g["name"] for g in
+                                                      server.security_groups or []})) or "—"),
+        ]
+        m.sections["Recursos"] = [
+            ("vCPU", m.cpus), ("RAM", m.memory),
+            ("Disco", f"{disk} GB" if disk else "en volumen"),
+        ]
+        m.sections["Red"] = [(f"{net} ({a.get('OS-EXT-IPS:type', '?')})", a["addr"])
+                             for net, addrs in (server.addresses or {}).items() for a in addrs]
+        volumes = [v["id"] for v in (server.attached_volumes or [])]
+        if volumes:
+            m.sections["Volúmenes"] = [("volumen", v) for v in volumes]
+        fault = getattr(server, "fault", None)
+        if fault:
+            m.sections["General"].append(("Último error", str(fault.get("message", fault))))
+        data = server.to_dict(computed=False)
+        for noisy in ("links", "location", "admin_password", "user_data"):
+            data.pop(noisy, None)
+        m.raw_config = json.dumps(data, indent=2, ensure_ascii=False, default=str)
+        return m
+
+    def list(self) -> list[Machine]:
+        servers = self._servers()
+        images = self._images() if servers else {}
+        return [self._machine(s, images) for s in servers]
+
+    def get(self, machine_id: str) -> Machine:
+        return self._machine(self._server(machine_id), self._images())
+
+    # --- Encender, apagar… --------------------------------------------------
+
+    def _power(self, machine_id: str, action) -> None:
+        server = self._server(machine_id)
+        self._call(action, server)
+        self._forget()
+
+    def start(self, machine_id: str) -> None:
+        compute = self._c().compute
+
+        def go(server):
+            if server.status == "PAUSED":
+                compute.unpause_server(server)
+            elif server.status == "SUSPENDED":
+                compute.resume_server(server)
+            elif server.status in ("SHELVED", "SHELVED_OFFLOADED"):
+                compute.unshelve_server(server)
+            elif server.status == "ACTIVE":
+                raise DriverError("Ya está encendida.")
+            else:
+                compute.start_server(server)
+        self._power(machine_id, go)
+
+    def stop(self, machine_id: str) -> None:
+        self._power(machine_id, self._c().compute.stop_server)
+
+    def kill(self, machine_id: str) -> None:
+        # Nova ya apaga en seco si el sistema no responde: es la misma acción
+        self.stop(machine_id)
+
+    def restart(self, machine_id: str) -> None:
+        self._power(machine_id, lambda s: self._c().compute.reboot_server(s, "SOFT"))
+
+    def console_url(self, machine_id: str) -> str:
+        """Enlace de un solo uso a la consola web (noVNC) de la instancia."""
+        server = self._server(machine_id)
+        if server.status != "ACTIVE":
+            raise DriverError("La consola web solo está disponible con la instancia encendida.")
+        console = self._call(self._c().compute.create_console, server, console_type="novnc")
+        url = console.get("url") if isinstance(console, dict) else getattr(console, "url", "")
+        if not url:
+            raise DriverError("OpenStack no ha devuelto la dirección de la consola.")
+        return url
+
+    def boot_log(self, machine_id: str, lines: int = 60) -> str:
+        """Últimas líneas de la consola de arranque (útil para ver cloud-init)."""
+        server = self._server(machine_id)
+        out = self._call(self._c().compute.get_server_console_output, server, length=lines)
+        return (out or {}).get("output", "") if isinstance(out, dict) else str(out)
+
+    def ssh_hint(self, m: Machine) -> str:
+        """Comando SSH probable: usuario por defecto de la imagen e IP flotante."""
+        floating = [ip for label, ip in m.sections.get("Red", []) if label.endswith("(floating)")]
+        if not floating:
+            return ""
+        image = dict(m.sections.get("General", [])).get("Imagen", "").lower()
+        user = next((u for key, u in USUARIOS_IMAGEN.items() if key in image), "usuario")
+        return f"ssh {user}@{floating[0]}"
+
+    # --- Lo que OpenStack no da ----------------------------------------------
+
+    def usage(self, machine_id: str) -> Usage:
+        raise DriverError("OpenStack no da el consumo de las instancias a usuarios normales.")
+
+    def usage_all(self) -> dict[str, Usage]:
+        return {}
+
+    def users(self, machine_id: str) -> list[User]:
+        raise DriverError("Los usuarios de una instancia de OpenStack no se pueden leer desde fuera.")
+
+    def console_command(self, machine_id: str) -> list[str]:
+        raise DriverError("Las instancias de OpenStack se abren con la consola web.")
+
+    # --- Red ----------------------------------------------------------------
+
+    def interfaces(self, machine_id: str) -> list[Interface]:
+        return self._interfaces_of(self._server(machine_id))
+
+    def interfaces_all(self) -> dict[str, list[Interface]]:
+        # La lista ya trae las direcciones: sin una petición por instancia
+        return {s.id: self._interfaces_of(s) for s in self._servers()}
+
+    @staticmethod
+    def _interfaces_of(server) -> list[Interface]:
+        result = []
+        for net, addrs in (server.addresses or {}).items():
+            fixed = [a["addr"] for a in addrs if a.get("OS-EXT-IPS:type") != "floating"]
+            floating = [a["addr"] for a in addrs if a.get("OS-EXT-IPS:type") == "floating"]
+            mac = next((a.get("OS-EXT-IPS-MAC:mac_addr", "") for a in addrs), "")
+            result.append(Interface(
+                key=net, network=net, mac=mac, model="Neutron",
+                ips=floating + fixed, dhcp=True, can_set_ip=False,
+                ip_config="IP fija de Neutron" + (f" · flotante {', '.join(floating)}"
+                                                  if floating else " · sin IP flotante"),
+                set_ip_hint="En OpenStack la IP fija la reparte Neutron. La IP flotante se "
+                            "asigna al crear la instancia y se libera al borrarla.",
+            ))
+        return result
+
+    def interface_fields(self, machine_id: str) -> list[Field]:
+        return []           # sin formulario de «Añadir interfaz»
+
+    def add_interface(self, machine_id: str, values: dict[str, str]) -> list[str]:
+        raise DriverError("Añadir interfaces a una instancia de OpenStack hay que hacerlo desde Horizon.")
+
+    def remove_interface(self, machine_id: str, key: str) -> list[str]:
+        raise DriverError("Quitar interfaces a una instancia de OpenStack hay que hacerlo desde Horizon.")
+
+    # --- Ajustes: renombrar ------------------------------------------------------
+
+    def editable(self, machine_id: str) -> list[Field]:
+        server = self._server(machine_id)
+        return [Field("name", "Nombre", server.name, required=True,
+                      help="El flavor (CPU, RAM, disco) no se cambia desde aquí: se hace con "
+                           "«resize» en Horizon y obliga a reiniciar.")]
+
+    def update(self, machine_id: str, values: dict[str, str]) -> list[str]:
+        name = values.get("name", "").strip()
+        if not NAME_RE.match(name):
+            raise DriverError("Nombre no válido: letras, números, '.', '_' o '-'.")
+        server = self._server(machine_id)
+        if name == server.name:
+            return ["No había cambios."]
+        if any(s.name == name and s.id != server.id for s in self._servers()):
+            raise DriverError(f"Ya hay una instancia llamada «{name}».")
+        self._call(self._c().compute.update_server, server, name=name)
+        self._forget()
+        return [f"Renombrada a «{name}» (el hostname de dentro no cambia)."]
+
+    # --- Crear (lo que hace crear-vm-op.sh) ------------------------------------
+
+    def _cloudinit_templates(self) -> list[str]:
+        if not CLOUDINIT_DIR.is_dir():
+            return []
+        return sorted(p.name for p in CLOUDINIT_DIR.iterdir()
+                      if p.is_file() and p.suffix in (".yaml", ".yml"))
+
+    def _external(self, nets):
+        return [n for n in nets if n.is_router_external]
+
+    def create_fields(self) -> list[Field]:
+        c = self._c()
+        images = sorted((i for i in self._call(lambda: list(c.image.images(status="active")))),
+                        key=lambda i: i.name.lower())
+        flavors = self._flavors()
+        nets = self._networks()
+        internal = [n for n in nets if not n.is_router_external]
+        groups = sorted({g.name for g in self._call(lambda: list(c.network.security_groups()))})
+        keys = [k.name for k in self._call(lambda: list(c.compute.keypairs()))]
+        free = [ip.floating_ip_address for ip in self._call(lambda: list(c.network.ips()))
+                if not ip.port_id]
+        ext = self._external(nets)
+
+        image_default = next((i.name for i in images if i.name.lower().startswith("debian")),
+                             images[0].name if images else "")
+
+        def flavor_label(f):
+            disk = f"{f.disk} GB de disco" if f.disk else "disco en volumen"
+            return f"{f.name} · {f.vcpus} vCPU · {human_bytes(f.ram * 2**20)} RAM · {disk}"
+
+        flavor_default = next((f.name for f in flavors if f.name == "m1.normal"),
+                              flavors[0].name if flavors else "")
+        fip_options = [("", "No")] + [(ip, f"Usar {ip} (libre en el proyecto)") for ip in free]
+        if ext:
+            fip_options.append(("new", f"Crear una nueva en {ext[0].name}"))
+        fip_default = free[0] if free else ("new" if ext else "")
+        templates = self._cloudinit_templates()
+        return [
+            Field("name", "Nombre", "", required=True, placeholder="srv-nuevo"),
+            Field("image", "Sistema operativo (imagen)", image_default, "select",
+                  options=[(i.name, i.name) for i in images]),
+            Field("flavor", "Sabor (flavor)", flavor_default, "select",
+                  options=[(f.name, flavor_label(f)) for f in flavors]),
+            Field("volume_size", "Volumen de arranque (GB)", "10", "number", min=1, step=1,
+                  help="Solo para los flavors sin disco (vol.*): la instancia arranca desde "
+                       "un volumen de este tamaño."),
+            Field("network", "Red", internal[0].name if internal else "", "select",
+                  options=[(n.name, n.name) for n in internal]),
+            Field("floating_ip", "IP flotante", fip_default, "select", options=fip_options,
+                  help="Para entrar desde fuera (ssh). Al borrar la instancia se puede liberar."),
+            Field("security_groups", "Grupos de seguridad",
+                  "default" if "default" in groups else (groups[0] if groups else ""),
+                  suggestions=groups, help="Uno o varios separados por comas: "
+                                           + ", ".join(groups)),
+            Field("keypair", "Par de claves SSH", keys[0] if keys else "", "select",
+                  options=[(k, k) for k in keys] + [("", "(ninguna)")]),
+            Field("cloud_init_template", "Plantilla cloud-init", "", "select",
+                  options=[("", "(ninguna)")] + [(t, t) for t in templates],
+                  help=f"Ficheros .yaml de {CLOUDINIT_DIR}. Si escribes algo abajo, se usa "
+                       "eso en lugar de la plantilla."),
+            Field("cloud_init", "Cloud-init propio (YAML)", "", "textarea", rows=8,
+                  placeholder="#cloud-config\npackages:\n  - apache2\n"),
+            Field("fix_hostname", "Poner el nombre de la instancia como hostname del cloud-init",
+                  "1", "checkbox"),
+        ]
+
+    def _user_data(self, values: dict[str, str], name: str) -> tuple[str, str]:
+        """(texto cloud-init, de dónde sale) según el formulario."""
+        text, source = values.get("cloud_init", "").strip(), "escrito en el formulario"
+        template = values.get("cloud_init_template", "").strip()
+        if not text and template:
+            if template not in self._cloudinit_templates():
+                raise DriverError(f"No existe la plantilla «{template}» en {CLOUDINIT_DIR}.")
+            text, source = (CLOUDINIT_DIR / template).read_text(encoding="utf-8"), template
+        if not text:
+            return "", ""
+        if not text.lstrip().startswith(("#cloud-config", "#!")):
+            text = "#cloud-config\n" + text
+        if values.get("fix_hostname"):
+            # Como el script: el yaml no se toca, se cambia la copia que se envía
+            text = re.sub(r"(?m)^hostname:.*$", f"hostname: {name}", text)
+            text = re.sub(r"(?m)^fqdn:\s*[^.\s]+(\.\S+)?\s*$",
+                          lambda m: f"fqdn: {name}{m.group(1) or ''}", text)
+        if len(text.encode()) > 65535:
+            raise DriverError("El cloud-init pasa de 64 KiB, el máximo de OpenStack.")
+        return text, source
+
+    def prepare_create(self, values: dict[str, str]) -> dict:
+        name = values.get("name", "").strip()
+        if not NAME_RE.match(name):
+            raise DriverError("Nombre no válido: usa letras, números, '.', '_' o '-'.")
+        if any(s.name == name for s in self._servers()):
+            raise DriverError(f"Ya existe una instancia llamada «{name}».")
+
+        c = self._c()
+        image = self._call(c.image.find_image, values.get("image", ""), ignore_missing=True)
+        if image is None:
+            raise DriverError("Elige una imagen.")
+        flavor = next((f for f in self._flavors() if f.name == values.get("flavor")), None)
+        if flavor is None:
+            raise DriverError("Elige un flavor.")
+        volume_size = 0
+        if not flavor.disk:
+            try:
+                volume_size = int(values.get("volume_size") or 0)
+            except ValueError:
+                volume_size = 0
+            if volume_size < 1:
+                raise DriverError(f"El flavor {flavor.name} no tiene disco: indica el tamaño "
+                                  "del volumen de arranque (GB).")
+        network = next((n for n in self._networks() if n.name == values.get("network")), None)
+        if network is None:
+            raise DriverError("Elige una red.")
+        groups = [g.strip() for g in values.get("security_groups", "").split(",") if g.strip()]
+        known = {g.name for g in self._call(lambda: list(c.network.security_groups()))}
+        if unknown := [g for g in groups if g not in known]:
+            raise DriverError(f"No existe el grupo de seguridad «{unknown[0]}».")
+        keypair = values.get("keypair", "").strip()
+        fip = values.get("floating_ip", "").strip()
+        user_data, source = self._user_data(values, name)
+
+        # Cuota: mejor avisar ahora que dejar la instancia en ERROR
+        try:
+            limits = c.compute.get_limits().absolute
+            if limits.instances_used >= limits.instances > 0:
+                raise DriverError(f"Has llegado al máximo de instancias ({limits.instances}). "
+                                  "Borra alguna antes.")
+            if limits.total_cores_used + flavor.vcpus > limits.total_cores > 0:
+                raise DriverError(f"No quedan vCPU en la cuota ({limits.total_cores_used} de "
+                                  f"{limits.total_cores} usadas).")
+            if limits.total_ram_used + flavor.ram > limits.total_ram > 0:
+                raise DriverError(f"No queda RAM en la cuota "
+                                  f"({limits.total_ram_used} de {limits.total_ram} MiB usados).")
+        except DriverError:
+            raise
+        except Exception:           # noqa: BLE001 - sin límites legibles, se intenta igual
+            pass
+
+        return {"name": name, "image_id": image.id, "image": image.name,
+                "flavor_id": flavor.id, "flavor": flavor.name, "volume_size": volume_size,
+                "network_id": network.id, "network": network.name, "groups": groups,
+                "keypair": keypair, "floating_ip": fip, "user_data": user_data,
+                "user_data_source": source}
+
+    def create(self, spec: dict, log) -> str:
+        c = self._c()
+        log(f"Imagen {spec['image']} · flavor {spec['flavor']} · red {spec['network']}")
+        if spec["volume_size"]:
+            log(f"Arranca desde un volumen de {spec['volume_size']} GB.")
+        if spec["user_data_source"]:
+            log(f"Cloud-init: {spec['user_data_source']}.")
+        kwargs = {"name": spec["name"], "flavor_id": spec["flavor_id"],
+                  "networks": [{"uuid": spec["network_id"]}]}
+        if spec["volume_size"]:
+            kwargs["block_device_mapping"] = [{
+                "boot_index": 0, "uuid": spec["image_id"], "source_type": "image",
+                "destination_type": "volume", "volume_size": spec["volume_size"],
+                "delete_on_termination": False,
+            }]
+        else:
+            kwargs["image_id"] = spec["image_id"]
+        if spec["groups"]:
+            kwargs["security_groups"] = [{"name": g} for g in spec["groups"]]
+        if spec["keypair"]:
+            kwargs["key_name"] = spec["keypair"]
+        if spec["user_data"]:
+            import base64
+            kwargs["user_data"] = base64.b64encode(spec["user_data"].encode()).decode()
+
+        server = self._call(c.compute.create_server, **kwargs)
+        self._forget()
+        log(f"Instancia pedida ({server.id}). Esperando a que esté ACTIVE…")
+
+        deadline = time.monotonic() + BUILD_TIMEOUT
+        last = ""
+        while True:
+            server = self._call(c.compute.get_server, server.id)
+            status = server.status
+            if status != last:
+                log(f"  estado: {status} ({STATUS_ES.get(status, '—')})")
+                last = status
+            if status == "ACTIVE":
+                break
+            if status == "ERROR":
+                fault = (getattr(server, "fault", None) or {}).get("message", "sin detalle")
+                raise DriverError(f"OpenStack dejó la instancia en ERROR: {fault}. "
+                                  "Bórrala desde su ficha.")
+            if time.monotonic() > deadline:
+                raise DriverError("La instancia tarda demasiado en arrancar; mira su estado "
+                                  "en la ficha.")
+            time.sleep(3)
+
+        fip = spec["floating_ip"]
+        if fip:
+            try:
+                ip = self._attach_floating(server, fip, log)
+                log(f"IP flotante {ip} asociada.")
+                image = spec["image"].lower()
+                user = next((u for key, u in USUARIOS_IMAGEN.items() if key in image), "usuario")
+                if "users:" in spec["user_data"]:
+                    found = re.search(r"(?m)^users:\s*\n(?:.*\n)*?\s*-\s*name:\s*(\S+)",
+                                      spec["user_data"])
+                    user = found.group(1) if found else user
+                log(f"Conéctate con: ssh {user}@{ip}  (cloud-init puede tardar un poco)")
+            except DriverError as e:
+                log(f"La instancia está creada, pero no se pudo asociar la IP flotante: {e}")
+        self._forget()
+        log("Listo.")
+        return server.id
+
+    def _attach_floating(self, server, wanted: str, log) -> str:
+        c = self._c()
+        ports = self._call(lambda: list(c.network.ports(device_id=server.id)))
+        if not ports:
+            raise DriverError("la instancia no tiene puerto de red")
+        if wanted == "new":
+            ext = self._external(self._networks())
+            if not ext:
+                raise DriverError("no hay red externa para pedir una IP flotante")
+            ip = self._call(c.network.create_ip, floating_network_id=ext[0].id)
+            log(f"IP flotante nueva: {ip.floating_ip_address}")
+        else:
+            ip = self._call(c.network.find_ip, wanted, ignore_missing=True)
+            if ip is None:
+                raise DriverError(f"la IP {wanted} ya no está en el proyecto")
+            if ip.port_id:
+                raise DriverError(f"la IP {wanted} ya está asociada a otra instancia")
+        self._call(c.network.update_ip, ip, port_id=ports[0].id)
+        return ip.floating_ip_address
+
+    # --- Borrar (lo que hace borrar-vm-op.sh) --------------------------------
+
+    def _floating_of(self, server) -> list:
+        c = self._c()
+        ips = []
+        for port in self._call(lambda: list(c.network.ports(device_id=server.id))):
+            ips += self._call(lambda p=port: list(c.network.ips(port_id=p.id)))
+        return ips
+
+    def _volumes_of(self, server) -> list:
+        c = self._c()
+        vols = []
+        for v in server.attached_volumes or []:
+            vol = self._call(c.block_storage.find_volume, v["id"], ignore_missing=True)
+            if vol is not None:
+                vols.append(vol)
+        return vols
+
+    def delete_plan(self, machine_id: str) -> DeletePlan:
+        server = self._server(machine_id)
+        plan = DeletePlan(delete=[f"La instancia «{server.name}» de OpenStack"])
+        fips = self._floating_of(server)
+        vols = self._volumes_of(server)
+        for ip in fips:
+            plan.delete.append(f"IP flotante {ip.floating_ip_address} (si marcas «Liberar»; "
+                               "si no, se queda reservada en el proyecto)")
+        for vol in vols:
+            plan.keep.append(f"Volumen {vol.name or vol.id} ({vol.size} GB), salvo que marques "
+                             "«Borrar también los volúmenes»")
+        if fips:
+            plan.options.append(Field("release_ips", "Liberar las IPs flotantes (devolverlas al pool)",
+                                      "1", "checkbox"))
+        if vols:
+            plan.options.append(Field("delete_volumes",
+                                      "Borrar también los volúmenes (sus datos se pierden)",
+                                      "", "checkbox"))
+        return plan
+
+    def delete(self, machine_id: str, values: dict[str, str], log=None) -> list[str]:
+        log = log or (lambda text: None)
+        c = self._c()
+        server = self._server(machine_id)
+        notes = []
+
+        def note(text):
+            notes.append(text)
+            log(text)
+
+        fips = self._floating_of(server)
+        vols = self._volumes_of(server) if "delete_volumes" in values else []
+        for ip in fips:
+            if "release_ips" in values:
+                self._call(c.network.delete_ip, ip)
+                note(f"IP flotante {ip.floating_ip_address} liberada.")
+            else:
+                self._call(c.network.update_ip, ip, port_id=None)
+                note(f"IP flotante {ip.floating_ip_address} desasociada (sigue en el proyecto).")
+
+        log("Borrando la instancia…")
+        self._call(c.compute.delete_server, server)
+        self._forget()
+        deadline = time.monotonic() + DELETE_TIMEOUT
+        while self._call(c.compute.find_server, server.id, ignore_missing=True) is not None:
+            self._forget()
+            if time.monotonic() > deadline:
+                raise DriverError("OpenStack tarda en borrar la instancia; mira la lista en un rato.")
+            time.sleep(2)
+        note(f"Instancia «{server.name}» borrada.")
+
+        for vol in vols:
+            # Tras borrar la instancia, el volumen tarda un poco en quedar libre
+            for _ in range(60):
+                current = self._call(c.block_storage.find_volume, vol.id, ignore_missing=True)
+                if current is None or current.status in ("available", "error"):
+                    break
+                time.sleep(2)
+            if current is None:
+                note(f"Volumen {vol.name or vol.id} ya borrado con la instancia.")
+                continue
+            self._call(c.block_storage.delete_volume, vol)
+            note(f"Volumen {vol.name or vol.id} borrado.")
+        self._forget()
+        return notes

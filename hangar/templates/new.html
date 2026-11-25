@@ -5,6 +5,7 @@
   "kvm": "Máquina virtual completa: desde una ISO, una imagen cloud o clonando otra.",
   "lxc": "Contenedor de sistema: un Linux entero, ligero y rápido de crear.",
   "docker": "Contenedor de aplicación a partir de una imagen de Docker.",
+  "openstack": "Instancia en la nube de OpenStack (clouds.yaml), como crear-vm-op.sh.",
 } %}
 {% block content %}
 
@@ -41,6 +42,9 @@
                ("Recursos", "cpu", ["cpus", "memory_mib"]),
                ("Red y datos", "network", ["network", "ports", "volumes", "env"]),
                ("Arranque", "power", ["restart", "start"])],
+    "openstack": [("Lo básico", "server", ["name", "image", "flavor", "volume_size"]),
+                  ("Red y acceso", "network", ["network", "floating_ip", "security_groups", "keypair"]),
+                  ("Cloud-init", "note", ["cloud_init_template", "cloud_init", "fix_hostname"])],
   }.get(kind, []) %}
   {% set placed = [] %}
   {% for title, block_icon, keys in blocks %}

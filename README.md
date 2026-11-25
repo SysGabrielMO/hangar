@@ -1,7 +1,8 @@
 # Hangar
 
 Aplicación para gestionar desde un solo sitio las máquinas KVM, los
-contenedores LXC (`lxc-*`) y los contenedores Docker de este equipo. Se usa
+contenedores LXC (`lxc-*`) y los contenedores Docker de este equipo, y
+también las instancias de tu proyecto de **OpenStack**. Se usa
 como **aplicación de escritorio** (ventana propia) o desde el **navegador**.
 
 Se ejecuta siempre con tu usuario, **nunca con sudo** (solo se usa sudo para
@@ -216,6 +217,7 @@ hangar/
     kvm.py             libvirt (qemu:///system)
     lxc.py             lxc-* a través del ayudante
     docker_driver.py   SDK oficial de Docker
+    openstack_driver.py  openstacksdk (clouds.yaml): instancias de la nube
   templates/           páginas HTML (Jinja2)
   static/              style.css, app.js, consolas.css y consolas.js
 tests/                 suite de pytest (API, drivers, modo clase, métricas)
@@ -346,6 +348,43 @@ Hangar se pierde el registro, no la máquina).
 - **LXC**: `lxc-create -t download`; la lista de imágenes se lee del servidor
   de linuxcontainers.org.
 - **Docker**: si la imagen no está, se descarga antes de crear.
+
+## OpenStack
+
+Si en `~/.config/openstack/clouds.yaml` hay una nube llamada `openstack` (o la
+que diga `OS_CLOUD` / `HANGAR_OS_CLOUD`), sus instancias salen en la portada
+junto a las demás, con la etiqueta roja **OpenStack**. Hace falta la librería
+`openstacksdk`, que ya viene con el cliente:
+
+```bash
+sudo apt install python3-openstackclient
+```
+
+El `clouds.yaml` es el que se descarga de Horizon (*Acceso a la API →
+Descargar fichero clouds.yaml*) con la contraseña añadida en `auth`. Si no hay
+ninguno, Hangar funciona igual y simplemente no enseña OpenStack
+(`HANGAR_OPENSTACK=0` lo apaga aunque lo haya).
+
+- **Crear** (*Nueva máquina → OpenStack*), lo mismo que `crear-vm-op.sh`:
+  imagen, flavor (con los `vol.*` pide el tamaño del volumen de arranque),
+  red, IP flotante (una libre del proyecto o una nueva), grupos de seguridad,
+  par de claves y cloud-init, que puede ser una plantilla de `~/cloudinit`
+  (o de `HANGAR_CLOUDINIT_DIR`) o uno escrito en el momento. Si lo marcas,
+  cambia el `hostname:` (y el `fqdn:`) del cloud-init por el nombre de la
+  instancia, sin tocar el fichero original. Antes de pedirla comprueba la
+  cuota del proyecto. Al terminar dice con qué `ssh` entrar.
+- **Borrar** (Ajustes → Borrar), lo mismo que `borrar-vm-op.sh`: libera las
+  IPs flotantes (o solo las desasocia, si desmarcas la casilla) y, si quieres,
+  borra también los volúmenes. Se puede borrar encendida y va en segundo plano.
+- **Arrancar, apagar, reiniciar** desde la portada o la ficha, también en lote.
+- **Consola web**: abre la consola noVNC de OpenStack en otra pestaña.
+- **Renombrar** desde Ajustes. El flavor se cambia desde Horizon.
+
+No hay pestañas de Rendimiento ni Usuarios para OpenStack: la nube no da el
+consumo de las instancias a usuarios normales y no se puede entrar dentro sin
+SSH. Tampoco cuentan para la RAM de este equipo. La lista se pide a la nube
+como mucho cada 8 s; si no hay conexión con ella (fuera del instituto, sin
+VPN), la portada lo avisa y no vuelve a esperar hasta pasados 30 s.
 
 ## Discos (KVM)
 

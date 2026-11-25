@@ -11,9 +11,12 @@
 {% macro power_buttons(m) -%}
 {% set running = m.state == "running" %}
 {% set label = "Apagar" if running else ("Reanudar" if m.state == "paused" else "Arrancar") %}
-{% if running -%}
+{% if running and drivers[m.kind].has_terminal -%}
 <a class="btn small icon-only ghost" href="/m/{{ m.kind }}/{{ m.id | urlencode }}?console=1"
    title="Abrir consola" aria-label="Consola de {{ m.name }}">{{ icon("terminal") }}</a>
+{%- elif running -%}
+<a class="btn small icon-only ghost" href="/m/{{ m.kind }}/{{ m.id | urlencode }}/webconsole" target="_blank" rel="noopener"
+   title="Abrir la consola web" aria-label="Consola web de {{ m.name }}">{{ icon("terminal") }}</a>
 {%- endif %}
 <button class="btn small icon-only power" type="button" data-power="{{ 'stop' if running else 'start' }}"
         data-kind="{{ m.kind }}" data-id="{{ m.id }}" data-name="{{ m.name }}"
@@ -158,12 +161,16 @@
           {% if m.memory_mib %}<strong>{{ m.memory }}</strong>{% else %}RAM sin límite{% endif %}
           {%- endif -%}
         </td>
+        {%- if not drivers[m.kind].live_usage %}
+        <td class="c-use"><span class="use-off" title="OpenStack no da el consumo de sus instancias">en la nube</span></td>
+        {%- else %}
         <td class="c-use js-usage" data-on="{{ '1' if m.state == 'running' else '' }}">
           {%- if m.state == "running" -%}
           <div class="use"><span class="use-l">CPU</span><div class="meter"><span style="width: 0"></span></div><span class="use-v">…</span></div>
           <div class="use"><span class="use-l">RAM</span><div class="meter"><span style="width: 0"></span></div><span class="use-v">…</span></div>
           {%- else %}<span class="use-off">—</span>{% endif -%}
         </td>
+        {%- endif %}
         {%- set stale = m.ips and m.state != "running" %}
         <td class="mono js-ips {{ 'stale' if stale }}" {% if stale %}title="Última IP conocida: ahora no está encendida"{% endif %}>{{ m.ips | join(", ") or "—" }}</td>
         {% if not key %}

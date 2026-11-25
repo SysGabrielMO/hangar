@@ -282,6 +282,7 @@ def _parse_networks(text: str, networks: set[str], bridges: set[str]) -> list[di
     return items
 
 class KvmDriver(Driver):
+    hidden_tabs = ()
     kind = "kvm"
     label = "KVM"
 

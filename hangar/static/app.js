@@ -208,6 +208,20 @@ document.addEventListener("click", async (event) => {
   toast(`Copiado: ${text}`);
 });
 
+// Alta de OpenStack: el tamaño del volumen solo tiene sentido con flavors sin disco (vol.*)
+(() => {
+  const form = document.getElementById("new-machine-form");
+  const flavor = form?.querySelector("#f-flavor");
+  const volume = form?.querySelector('[data-field="volume_size"]');
+  if (!form || form.dataset.kind !== "openstack" || !flavor || !volume) return;
+  const sync = () => {
+    const option = flavor.options[flavor.selectedIndex];
+    volume.hidden = !(option && option.text.includes("disco en volumen"));
+  };
+  flavor.addEventListener("change", sync);
+  sync();
+})();
+
 // Alta de KVM: solo se enseñan los campos que aplican al origen elegido
 (() => {
   const form = document.getElementById("new-machine-form");
@@ -258,10 +272,12 @@ function powerButtons(m) {
   const label = running ? "Apagar" : (m.state === "paused" ? "Reanudar" : "Arrancar");
   const name = escapeHtml(m.name);
   const base = `/m/${encodeURIComponent(m.kind)}/${encodeURIComponent(m.id)}`;
-  const consoleLink = running
-    ? `<a class="btn small icon-only ghost" href="${base}?console=1" title="Abrir consola"
-         aria-label="Consola de ${name}">${icon("terminal")}</a>`
-    : "";
+  const web = m.kind === "openstack";      // sin terminal en Hangar: consola web de la nube
+  const consoleLink = !running ? "" : web
+    ? `<a class="btn small icon-only ghost" href="${base}/webconsole" target="_blank" rel="noopener"
+         title="Abrir la consola web" aria-label="Consola web de ${name}">${icon("terminal")}</a>`
+    : `<a class="btn small icon-only ghost" href="${base}?console=1" title="Abrir consola"
+         aria-label="Consola de ${name}">${icon("terminal")}</a>`;
   return `${consoleLink}<button class="btn small icon-only power" type="button"
     data-power="${running ? "stop" : "start"}" data-kind="${escapeHtml(m.kind)}"
     data-id="${escapeHtml(m.id)}" data-name="${name}" title="${label}"

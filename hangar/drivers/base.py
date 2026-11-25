@@ -67,7 +67,7 @@ class DeletePlan:
 
 @dataclass
 class Machine:
-    kind: str                 # "kvm" | "lxc" | "docker"
+    kind: str                 # "kvm" | "lxc" | "docker" | "openstack"
     id: str                   # clave estable: UUID (kvm), nombre (lxc, docker)
     name: str
     state: str                # "running" | "stopped" | "paused" | "unknown"
@@ -126,6 +126,12 @@ class Driver:
     no_snapshots_reason: str = ""
     snapshot_name_auto: bool = False   # el runtime pone el nombre (LXC: snap0, snap1…)
     console_hint: str = ""             # se muestra encima de la terminal web
+    remote: bool = False               # la máquina no corre en este equipo (OpenStack)
+    has_terminal: bool = True          # consola de texto en Hangar (si no, consola web)
+    live_usage: bool = True            # se puede leer su CPU/RAM en vivo
+    hidden_tabs: tuple[str, ...] = ("disks",)   # pestañas de la ficha que no aplican
+    delete_needs_stop: bool = True     # hay que apagarla antes de borrarla
+    slow_delete: bool = False          # borrar tarda: se hace como tarea en segundo plano
 
     def list(self) -> list[Machine]:
         raise NotImplementedError
