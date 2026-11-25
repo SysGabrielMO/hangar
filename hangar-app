@@ -25,6 +25,23 @@ if [[ ! -t 1 ]]; then
     fi
 fi
 
+# Sin pantalla (SSH, consola de texto, tmux sin DISPLAY) Qt aborta con un error
+# confuso: mejor decirlo claro, y sin culpar a la GPU
+if [[ -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" && -z "${QT_QPA_PLATFORM:-}" ]]; then
+    msg="no hay escritorio gráfico en esta terminal (ni DISPLAY ni WAYLAND_DISPLAY). Ábrelo desde el menú de aplicaciones o desde una terminal de tu sesión gráfica; por SSH o en consola de texto usa ./run.sh y el navegador."
+    if declare -F fail >/dev/null; then fail "$msg"; fi
+    echo "Error: $msg" >&2
+    exit 1
+fi
+# En X11, Qt 6.5+ necesita libxcb-cursor0 para abrir ventanas
+if [[ -z "${WAYLAND_DISPLAY:-}" && -z "${QT_QPA_PLATFORM:-}" ]] \
+        && ! /sbin/ldconfig -p 2>/dev/null | grep -q "libxcb-cursor.so.0"; then
+    msg="falta la librería libxcb-cursor0, que Qt necesita para abrir ventanas en X11. Instálala con: sudo apt install libxcb-cursor0"
+    if declare -F fail >/dev/null; then fail "$msg"; fi
+    echo "Error: $msg" >&2
+    exit 1
+fi
+
 prepare_env requirements.txt requirements-desktop.txt
 
 gpu=$(.venv/bin/python -c "from hangar.desktop import use_gpu; print(int(use_gpu()))")
@@ -33,7 +50,9 @@ code=0
 
 # Muerte por una señal que no es de cierre normal (Ctrl+C = 130, kill = 143):
 # si tenía la GPU activa, se apunta y se vuelve a abrir sin ella
-if (( code > 128 && code != 130 && code != 143 )) && [[ "$gpu" == 1 && -z "${HANGAR_GPU:-}" ]]; then
+# (134 = abort de Qt al no poder abrir la pantalla: eso no es culpa de la GPU)
+if (( code > 128 && code != 130 && code != 143 && code != 134 )) \
+        && [[ "$gpu" == 1 && -z "${HANGAR_GPU:-}" ]]; then
     echo "Hangar se cerró de golpe (código $code) con la GPU activa: se abre sin ella."
     mkdir -p "$cache"
     touch "$cache/no-gpu"
