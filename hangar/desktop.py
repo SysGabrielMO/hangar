@@ -141,6 +141,29 @@ def main() -> int:
             return Window(size=(1000, 640)).view.page()
 
     class Window(QMainWindow):
+        # Atajos que también usan los programas de la terminal (Ctrl+W en nano o
+        # bash, Ctrl+R para buscar en el historial, Alt+flechas…). No son
+        # QShortcut, que Qt atrapa antes que la página: aquí solo llegan las
+        # teclas que la página no ha usado. Si la terminal tiene el foco, se las
+        # queda ella; fuera de la terminal hacen lo de siempre.
+        def keyPressEvent(self, event):
+            mods = event.modifiers()
+            ctrl = mods == Qt.KeyboardModifier.ControlModifier
+            alt = mods == Qt.KeyboardModifier.AltModifier
+            key = event.key()
+            if ctrl and key == Qt.Key.Key_W:
+                self.close()
+            elif ctrl and key == Qt.Key.Key_R:
+                self.view.reload()
+            elif alt and key == Qt.Key.Key_Left:
+                self.view.back()
+            elif alt and key == Qt.Key.Key_Right:
+                self.view.forward()
+            else:
+                super().keyPressEvent(event)
+                return
+            event.accept()
+
         def __init__(self, url: str | None = None, size=(1280, 840)):
             super().__init__()
             self.view = QWebEngineView(self)
@@ -157,10 +180,7 @@ def main() -> int:
                     f"{self.view.url().path() or '/'} · {self.view.title()}", flush=True))
             self.setCentralWidget(self.view)
             self.resize(*size)
-            for keys, action in (("F5", self.view.reload), ("Ctrl+R", self.view.reload),
-                                 ("Alt+Left", self.view.back), ("Alt+Right", self.view.forward),
-                                 ("Ctrl+W", self.close)):
-                QShortcut(QKeySequence(keys), self, activated=action)
+            QShortcut(QKeySequence("F5"), self, activated=self.view.reload)
             self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             self.destroyed.connect(lambda: windows.remove(self) if self in windows else None)
             windows.append(self)
