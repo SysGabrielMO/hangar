@@ -539,6 +539,26 @@ pre.log { max-height: 58vh; white-space: pre-wrap; overflow-wrap: anywhere; back
 .restore-form { display: contents; }
 .restore-form label.btn { font-weight: 600; }
 .warn-text { color: var(--warn); }
+/* Guía para activar OpenStack: es una secuencia, por eso va numerada */
+.setup-guide { margin-top: 16px; padding-top: 14px; border-top: 2px solid var(--sign-ink); }
+.setup-guide h3 { margin: 0 0 4px; font-size: 18px; }
+.setup-guide > p { margin: 0 0 12px; }
+.steps { list-style: none; counter-reset: step; margin: 0; padding: 0; }
+.steps li { counter-increment: step; position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: 0 0 14px 40px; }
+.steps li::before {
+  content: counter(step); position: absolute; left: 0; top: -1px;
+  display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--radius-sign);
+  background: var(--sign-ink); color: var(--signal); font-family: var(--font-sign); font-weight: 700; font-size: 15px;
+}
+.steps li:not(:last-child)::after { content: ""; position: absolute; left: 12px; top: 28px; bottom: 2px; width: 2px; background: var(--border); }
+.steps li.done::before { content: "✓"; background: var(--ok-bg); color: var(--ok-text); }
+.steps li.done > strong { color: var(--muted); }
+.steps li.done > :not(strong) { display: none; }
+.steps p { margin: 0; }
+.step-done { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; font-size: 13px; font-weight: 600; color: var(--ok-text); }
+.step-done .icon { width: 13px; height: 13px; }
+.kind-tab.setup { border-style: dashed; background: transparent; }
+.kind-tab.setup strong { display: flex; align-items: center; gap: 6px; }
 
 /* --- Redes ---------------------------------------------------------------- */
 /* Redes: una tarjeta por red, con sus máquinas dentro */

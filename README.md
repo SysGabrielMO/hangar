@@ -418,6 +418,15 @@ de LXC está instalado y al día, y qué `clouds.yaml` usa OpenStack y cuánta c
 te queda. Desde ahí también se **descarga una copia de seguridad** de tus datos
 y se **restaura** (la actual se guarda al lado como `hangar.antes-de-restaurar.db`).
 
+Si hay una versión nueva en GitHub, Estado enseña el botón **Actualizar**: hace
+el `git pull` por ti (solo si es un avance limpio, sin pisar cambios tuyos, y
+siempre desde el repositorio oficial por HTTPS). Al terminar, cierra Hangar y
+vuelve a abrirlo.
+
+Si OpenStack no te sale, Estado trae la guía **Cómo activar OpenStack en
+Hangar**, paso a paso y con los pasos que ya tienes hechos marcados. En *Nueva
+máquina* hay un acceso directo a ella.
+
 **Si algo no funciona, mira primero Estado.**
 
 ## Problemas frecuentes

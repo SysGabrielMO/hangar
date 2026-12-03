@@ -128,3 +128,87 @@ def test_wrong_origin_is_reported_with_the_fix(monkeypatch):
 ])
 def test_official_repo_in_any_url_form(url, official):
     assert health._is_official(url) is official
+
+
+# --- Guía para activar OpenStack -------------------------------------------------
+
+def test_openstack_guide_marks_what_is_already_done(monkeypatch, tmp_path):
+    monkeypatch.setattr(health.Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("HANGAR_OPENSTACK", raising=False)
+    monkeypatch.delitem(health.DRIVERS, "openstack", raising=False)
+    monkeypatch.setattr(health.importlib.util, "find_spec", lambda name: None)  # sin openstacksdk
+    steps = health.openstack_guide()
+    assert [s.done for s in steps] == [False] * 6
+    assert any("python3-openstackclient" in c for c in steps[0].commands)
+    assert steps[1].link.endswith("/project/api_access/")
+
+    cfg = tmp_path / ".config" / "openstack" / "clouds.yaml"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text("clouds:\n  openstack:\n    auth:\n      username: x\n")
+    steps = health.openstack_guide()
+    assert [s.done for s in steps[:4]] == [False, True, False, True]   # falta la contraseña
+
+
+def test_openstack_guide_disappears_when_it_works_or_is_switched_off(monkeypatch):
+    monkeypatch.setitem(health.DRIVERS, "openstack", object())
+    assert health.openstack_guide() is None
+    monkeypatch.delitem(health.DRIVERS, "openstack")
+    monkeypatch.setenv("HANGAR_OPENSTACK", "0")
+    assert health.openstack_guide() is None
+
+
+def test_new_machine_page_points_to_the_guide_without_openstack(client, monkeypatch):
+    monkeypatch.delitem(health.DRIVERS, "openstack", raising=False)
+    page = client.get("/new/docker").text
+    assert 'href="/status#openstack" class="kind-tab setup"' in page
+
+
+# --- Botón «Actualizar» ------------------------------------------------------------
+
+def _fake_repo(monkeypatch, heads, pull):
+    """heads: commits que va devolviendo rev-parse; pull: (código, salida) de git pull."""
+    calls, seen = [], list(heads)
+
+    def git(*args, timeout=5):
+        calls.append(args)
+        if args[0] == "pull":
+            return pull
+        if args[:2] == ("rev-parse", "HEAD"):
+            return 0, seen.pop(0) if len(seen) > 1 else seen[0]
+        if args[:2] == ("rev-parse", "--abbrev-ref"):
+            return 0, "main"
+        return 0, ""
+    monkeypatch.setattr(health, "_git", git)
+    return calls
+
+
+def test_update_pulls_fast_forward_from_the_official_repo(monkeypatch):
+    calls = _fake_repo(monkeypatch, ["a" * 40, "b" * 40], (0, "Fast-forward"))
+    lines = []
+    health.update(lines.append)
+    pull = next(c for c in calls if c[0] == "pull")
+    assert pull == ("pull", "--ff-only", "https://github.com/SysGabrielMO/hangar.git", "main")
+    assert any("vuelve a abrirlo" in line for line in lines)
+
+
+@pytest.mark.parametrize("output, message", [
+    ("error: Your local changes to the following files would be overwritten by merge", "git stash"),
+    ("fatal: Not possible to fast-forward, aborting.", "commits propios"),
+    ("fatal: unable to access 'https://github.com/': Could not resolve host", "sin conexión"),
+])
+def test_update_explains_why_it_could_not(monkeypatch, output, message):
+    _fake_repo(monkeypatch, ["a" * 40], (1, output))
+    with pytest.raises(health.DriverError, match=message):
+        health.update(lambda line: None)
+
+
+def test_update_route_runs_as_a_task(client, monkeypatch):
+    monkeypatch.setattr(health, "update", lambda log: log("hecho") or "")
+    response = client.post("/status/update", follow_redirects=False)
+    assert response.status_code == 303 and response.headers["location"].startswith("/jobs/")
+
+
+def test_update_button_is_on_the_status_page(client, tmp_db, monkeypatch):
+    monkeypatch.setattr(health, "list_all", lambda: ([], {}))
+    page = client.get("/status").text
+    assert 'action="/status/update"' in page

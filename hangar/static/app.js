@@ -189,7 +189,7 @@ document.querySelectorAll("input[type=file][data-autosubmit]").forEach((input) =
     const data = await response.json();
     if (data.state === "current") show("ok", `Estás en la última versión (comprobado a las ${data.checked}).`);
     else if (data.state === "behind") {
-      show("warn", "Hay una versión nueva. Actualiza y vuelve a abrir Hangar.");
+      show("warn", "Hay una versión nueva en GitHub.");
       fix.hidden = false;
     } else if (data.state === "ahead") show("ok", "Tienes cambios tuyos encima de la última versión.");
     else if (data.state === "norepo") show("off", "No se puede comprobar: no es un repositorio git.");

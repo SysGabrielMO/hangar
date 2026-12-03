@@ -18,9 +18,9 @@ from pathlib import Path
 from fastapi import APIRouter, File, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 
-from . import db
+from . import db, jobs
 from .common import BASE, list_all, templates
-from .drivers import DRIVERS
+from .drivers import DRIVERS, DriverError
 
 router = APIRouter()
 
@@ -30,6 +30,9 @@ OFFICIAL_URL = f"https://{OFFICIAL_REPO}.git"
 VERSION_TTL = 600                                    # se pregunta a GitHub como mucho cada 10 min
 CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "hangar"
 MAX_RESTORE = 50 * 2**20
+# Página de Horizon donde se descarga el clouds.yaml (la nube del instituto)
+HORIZON_API_ACCESS = os.environ.get(
+    "HANGAR_HORIZON_URL", "https://openstack.gonzalonazareno.org/dashboard/project/api_access/")
 
 
 @dataclass
@@ -327,6 +330,62 @@ def _openstack_checks(errors: dict) -> list[Check]:
     return checks
 
 
+@dataclass
+class Step:
+    title: str
+    done: bool
+    text: str = ""
+    commands: list[str] = field(default_factory=list)
+    link: str = ""
+
+
+def openstack_guide() -> list[Step] | None:
+    """Pasos para activar OpenStack en Hangar, marcando los que ya están hechos.
+    None si ya funciona (o si se ha apagado a propósito con HANGAR_OPENSTACK=0)."""
+    if "openstack" in DRIVERS or os.environ.get("HANGAR_OPENSTACK") == "0":
+        return None
+    from .drivers import openstack_driver as osd
+    has_sdk = importlib.util.find_spec("openstack") is not None
+    standard = Path.home() / ".config" / "openstack" / "clouds.yaml"
+    has_file = standard.exists()
+    has_cloud = has_password = False
+    if has_file:
+        text = standard.read_text(errors="replace")
+        has_password = "password:" in text
+        if has_sdk:
+            try:
+                import openstack.config
+                has_cloud = osd.CLOUD in openstack.config.OpenStackConfig().get_cloud_names()
+            except Exception:       # noqa: BLE001 - un clouds.yaml mal sangrado
+                has_cloud = False
+        else:
+            has_cloud = f"\n  {osd.CLOUD}:" in "\n" + text
+    ready = has_sdk and has_file and has_cloud and has_password
+    return [
+        Step("Instala el cliente de OpenStack", has_sdk,
+             "Trae la librería que usa Hangar para hablar con la nube.",
+             ["sudo apt install python3-openstackclient"]),
+        Step("Descarga tu clouds.yaml de Horizon", has_file,
+             "Entra con tu usuario y pulsa «Descargar fichero clouds.yaml» "
+             "(menú Proyecto → Acceso a la API).", link=HORIZON_API_ACCESS),
+        Step("Añádele tu contraseña", has_password,
+             "Ábrelo con un editor y, dentro de «auth:», debajo de «username:», añade una "
+             "línea con la misma sangría (espacios, nunca tabuladores): "
+             'password: "tu-contraseña"'),
+        Step("Guárdalo en su sitio", has_file and has_cloud,
+             f"Hangar lo busca en {standard}, con la nube llamada «{osd.CLOUD}» "
+             "(el fichero de Horizon ya la llama así). Solo tú debes poder leerlo.",
+             ["mkdir -p ~/.config/openstack",
+              "mv ~/Descargas/clouds.yaml ~/.config/openstack/clouds.yaml",
+              "chmod 600 ~/.config/openstack/clouds.yaml"]),
+        Step("Comprueba que funciona", ready,
+             "Tiene que enseñar tus instancias (o una lista vacía), no un error.",
+             [f"openstack --os-cloud {osd.CLOUD} server list"]),
+        Step("Cierra Hangar y vuelve a abrirlo", False,
+             "OpenStack aparece en la portada y en «Nueva máquina»."),
+    ]
+
+
 def gather() -> list[Area]:
     _, errors = list_all()
     return [
@@ -348,6 +407,7 @@ def status_page(request: Request, msg: str = "", error: str = ""):
     problems = sum(1 for a in areas for c in a.checks if c.status in ("error", "warn"))
     return templates.TemplateResponse(request, "status.html", {
         "areas": areas, "problems": problems, "db_path": db.DB_PATH, "root": ROOT,
+        "os_guide": openstack_guide(),
         "msg": msg, "error": error,
     })
 
@@ -378,3 +438,44 @@ async def restore(file: UploadFile = File(...)):
         return RedirectResponse(f"/status?error={quote(str(e))}#data", 303)
     text = f"Copia restaurada: {s['machines']} máquinas con datos, {s['notes']} con notas."
     return RedirectResponse(f"/status?msg={quote(text)}#data", 303)
+
+
+def update(log) -> str:
+    """git pull del repositorio oficial, solo si es un avance limpio (fast-forward):
+    nunca mezcla ni pisa cambios locales. Se baja por HTTPS, que no depende del
+    puerto 22 ni de a dónde apunte «origin»."""
+    global _version_cache
+    before = local_version()
+    if not before["repo"]:
+        raise DriverError("Esta copia de Hangar no es un repositorio git: no se puede actualizar sola.")
+    if before["branch"] != "main":
+        raise DriverError(f"Estás en la rama «{before['branch']}»: cámbiate a main (git switch main) y vuelve a intentarlo.")
+    log(f"Versión actual: {before['short']} · {before['subject']}")
+    log(f"$ git pull --ff-only {OFFICIAL_URL} main")
+    code, out = _git("pull", "--ff-only", OFFICIAL_URL, "main", timeout=180)
+    for line in out.splitlines()[-25:]:
+        log(line)
+    if code != 0:
+        low = out.lower()
+        if "local changes" in low or "would be overwritten" in low or "cambios locales" in low:
+            raise DriverError("Tienes cambios en ficheros de Hangar que la actualización pisaría. "
+                              "Apártalos con «git stash» (o descártalos) y vuelve a intentarlo.")
+        if "not possible to fast-forward" in low or "diverg" in low:
+            raise DriverError("Tu copia tiene commits propios que no están en GitHub, así que no se "
+                              "puede actualizar sola sin mezclar. Hazlo a mano con git pull.")
+        raise DriverError("No se pudo actualizar (¿sin conexión con GitHub?). Mira el detalle de arriba.")
+    after = local_version()
+    with _version_lock:
+        _version_cache = (0.0, {})
+    if after["head"] == before["head"]:
+        log("Ya estaba en la última versión.")
+    else:
+        log(f"Actualizado a {after['short']} · {after['subject']}")
+        log("Cierra Hangar y vuelve a abrirlo para usar la versión nueva.")
+    return ""
+
+
+@router.post("/status/update")
+def update_route():
+    job = jobs.submit("", "Actualizar Hangar", update, link="/status#version")
+    return RedirectResponse(f"/jobs/{job.id}", status_code=303)

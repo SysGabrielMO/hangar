@@ -22,7 +22,7 @@
     <h2>{{ icon(area.icon) }}{{ area.title }}
       <span class="status-pill {{ area.status }}">{{ state_es[area.status] }}</span></h2>
     <ul class="status-list">
-      {% for c in area.checks %}
+      {% for c in area.checks if not (area.key == "openstack" and os_guide and c.status == "off") %}
       <li class="{{ c.status }}">
         <span class="status-mark {{ c.status }}" aria-label="{{ state_es[c.status] }}"></span>
         <div class="status-body">
@@ -41,11 +41,34 @@
         <div class="status-body">
           <strong>Versión nueva en GitHub</strong>
           <p class="muted js-version-text">Comprobando…</p>
-          <button class="copy status-fix js-version-fix" type="button" data-copy="git pull" hidden title="Copiar la orden">git pull{{ icon("copy") }}</button>
+          <form method="post" action="/status/update" class="js-version-fix" hidden
+                data-confirm-title="Actualizar Hangar" data-confirm-label="Actualizar"
+                data-confirm="Se descarga la última versión de GitHub (git pull). No toca tus máquinas ni tus notas. Al terminar, cierra Hangar y vuelve a abrirlo.">
+            <button class="btn primary small">{{ icon("download") }} Actualizar</button>
+          </form>
         </div>
       </li>
       {% endif %}
     </ul>
+    {% if area.key == "openstack" and os_guide %}
+    <div class="setup-guide">
+      <h3>Cómo activar OpenStack en Hangar</h3>
+      <p class="muted small">Si usas la nube del instituto, con esto te salen tus instancias en Hangar y puedes
+        crearlas y borrarlas desde aquí. Los pasos ya hechos están marcados.</p>
+      <ol class="steps">
+        {% for step in os_guide %}
+        <li class="{{ 'done' if step.done }}">
+          <strong>{{ step.title }}{% if step.done %} <span class="step-done">{{ icon("check") }} hecho</span>{% endif %}</strong>
+          {% if step.text %}<p>{{ step.text }}</p>{% endif %}
+          {% if step.link %}<a class="btn small" href="{{ step.link }}" target="_blank" rel="noopener">{{ icon("external") }} Abrir Horizon</a>{% endif %}
+          {% for cmd in step.commands %}
+          <button class="copy status-fix" type="button" data-copy="{{ cmd }}" title="Copiar la orden">{{ cmd }}{{ icon("copy") }}</button>
+          {% endfor %}
+        </li>
+        {% endfor %}
+      </ol>
+    </div>
+    {% endif %}
     {% if area.key == "data" %}
     <div class="status-actions">
       <a class="btn small" href="/status/backup.db" download>{{ icon("download") }} Descargar copia de seguridad</a>

@@ -24,6 +24,12 @@
     <span>{{ kind_help.get(k, "") }}</span>
   </a>
   {% endfor %}
+  {% if "openstack" not in drivers %}
+  <a href="/status#openstack" class="kind-tab setup">
+    <strong><span class="badge openstack">OpenStack</span></strong>
+    <span>¿Usas la nube del instituto? Cómo activarlo para crear y borrar instancias desde aquí.</span>
+  </a>
+  {% endif %}
 </nav>
 
 {% if error %}<div class="alert error">{{ icon("alert") }}<span>{{ error }}</span></div>{% endif %}
