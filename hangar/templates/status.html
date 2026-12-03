@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Estado · Hangar{% endblock %}
+{% set state_es = {"ok": "Funciona", "warn": "Revisar", "error": "No funciona", "off": "No se usa"} %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Estado de Hangar</h1>
+    <p class="page-sub">
+      {% if problems %}<strong class="warn-text">{{ problems }} {{ "cosa que revisar" if problems == 1 else "cosas que revisar" }}</strong>.
+      Cada una dice cómo arreglarla.
+      {% else %}Todo lo que usas funciona.{% endif %}
+    </p>
+  </div>
+</div>
+
+{% if msg %}<div class="alert ok" data-toast>{{ icon("check") }}<span>{{ msg }}</span></div>{% endif %}
+{% if error %}<div class="alert error">{{ icon("alert") }}<span>{{ error }}</span></div>{% endif %}
+
+<div class="status-grid">
+  {% for area in areas %}
+  <section class="card status-area {{ area.status }}" id="{{ area.key }}">
+    <h2>{{ icon(area.icon) }}{{ area.title }}
+      <span class="status-pill {{ area.status }}">{{ state_es[area.status] }}</span></h2>
+    <ul class="status-list">
+      {% for c in area.checks %}
+      <li class="{{ c.status }}">
+        <span class="status-mark {{ c.status }}" aria-label="{{ state_es[c.status] }}"></span>
+        <div class="status-body">
+          <strong>{{ c.title }}</strong>
+          {% if c.detail %}<p>{{ c.detail }}</p>{% endif %}
+          {% if c.note %}<p class="muted small">{{ c.note }}</p>{% endif %}
+          {% for cmd in c.fix %}
+          <button class="copy status-fix" type="button" data-copy="{{ cmd }}" title="Copiar la orden">{{ cmd }}{{ icon("copy") }}</button>
+          {% endfor %}
+        </div>
+      </li>
+      {% endfor %}
+      {% if area.key == "version" %}
+      <li id="version-remote" data-url="/api/version">
+        <span class="status-mark off"></span>
+        <div class="status-body">
+          <strong>Versión nueva en GitHub</strong>
+          <p class="muted js-version-text">Comprobando…</p>
+          <button class="copy status-fix js-version-fix" type="button" data-copy="git pull" hidden title="Copiar la orden">git pull{{ icon("copy") }}</button>
+        </div>
+      </li>
+      {% endif %}
+    </ul>
+    {% if area.key == "data" %}
+    <div class="status-actions">
+      <a class="btn small" href="/status/backup.db" download>{{ icon("download") }} Descargar copia de seguridad</a>
+      <form method="post" action="/status/restore" enctype="multipart/form-data" class="restore-form"
+            data-confirm-title="Restaurar una copia" data-confirm-label="Restaurar" data-confirm-danger
+            data-confirm="Las notas, módulos e IPs anotadas de ahora se sustituyen por los de la copia. La base de datos actual se guarda al lado como hangar.antes-de-restaurar.db.">
+        <label class="btn small ghost">{{ icon("restart") }} Restaurar una copia…
+          <input type="file" name="file" accept=".db,application/vnd.sqlite3" required data-autosubmit hidden></label>
+      </form>
+    </div>
+    <p class="muted small">Se guardan en <code>{{ db_path }}</code>, fuera de la carpeta de Hangar: borrar
+      y volver a clonar Hangar ya no se lleva tus notas.</p>
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

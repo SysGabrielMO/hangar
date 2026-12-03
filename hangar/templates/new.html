@@ -28,6 +28,15 @@
 
 {% if error %}<div class="alert error">{{ icon("alert") }}<span>{{ error }}</span></div>{% endif %}
 
+{% if quota %}
+{% set qi, qc, qr = quota.instances, quota.cores, quota.ram %}
+<div class="alert {{ 'error' if qi[1] > 0 and qi[0] >= qi[1] else 'info' }} quota-note">
+  {{ icon("info") }}<span>Tu proyecto lleva <strong>{{ qi[0] }} de {{ qi[1] }} instancias</strong>,
+    {{ qc[0] }} de {{ qc[1] }} vCPU y {{ (qr[0] / 1024) | round(1) | replace('.0', '') }} de {{ (qr[1] / 1024) | round(1) | replace('.0', '') }} GiB de RAM.
+    {% if qi[1] > 0 and qi[0] >= qi[1] %}Borra alguna antes de crear otra.{% endif %}</span>
+</div>
+{% endif %}
+
 {% if fields %}
 <form class="card edit-form" method="post" action="/new/{{ kind }}" id="new-machine-form" data-kind="{{ kind }}">
   {# Los campos, agrupados en bloques; los que no estén en ninguno van a «Otras opciones» #}

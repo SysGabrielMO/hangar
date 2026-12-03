@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
+import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -16,7 +18,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import console, db, jobs, metrics, modules, networks
+from . import console, db, health, jobs, metrics, modules, networks
 from .common import (ACCESS_TOKEN, BASE, NO_MODULE, SETTINGS_SECTIONS, TOKEN_COOKIE, back,
                      driver_or_404, find_machine, host_allowed, host_stats, invalidate_list,
                      list_all, machine_name, pop_notices, push_notice, safe_next, same_origin,
@@ -28,8 +30,18 @@ from .drivers.base import SNAPSHOT_NAME_RE
 async def lifespan(_app: FastAPI):
     """Al arrancar, deja preparado por detrás lo que tarda la primera vez, para
     que la portada y el formulario de alta salgan al instante."""
+    # Antes que nada: si los datos siguen dentro del repositorio, se sacan de ahí
+    try:
+        if moved := db.migrate_legacy():
+            print(f"[hangar] {moved}", flush=True)
+    except (OSError, sqlite3.Error) as e:
+        print(f"[hangar] No se pudieron mover los datos a su sitio nuevo: {e}", flush=True)
+
     def warm():
-        for task in (list_all, DRIVERS["kvm"]._osinfo_ids):
+        tasks = [list_all, DRIVERS["kvm"]._osinfo_ids]
+        if "openstack" in DRIVERS:              # la cuota que enseña la portada
+            tasks.append(lambda: DRIVERS["openstack"].quota(wait=True))
+        for task in tasks:
             try:
                 task()
             except Exception:           # noqa: BLE001 - solo es un calentamiento
@@ -44,6 +56,7 @@ app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 app.include_router(console.router)
 app.include_router(networks.router)
 app.include_router(modules.router)
+app.include_router(health.router)
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
@@ -198,6 +211,8 @@ def index(request: Request, kind: str = "", state: str = "", q: str = "", module
         "host": host, "alloc_mem": alloc_mem, "alloc_vcpus": alloc_vcpus,
         "alloc_pct": alloc_pct, "mem_over": bool(host["mem_total"] and alloc_mem > host["mem_total"]),
         "module_res": module_res,
+        # Sin esperar a la nube: lo último que se sepa (se refresca por detrás)
+        "os_quota": DRIVERS["openstack"].quota() if "openstack" in DRIVERS else None,
         "here": str(request.url.path) + (f"?{request.url.query}" if request.url.query else ""),
     })
 
@@ -233,8 +248,9 @@ def _render_new(request: Request, kind: str, values: dict[str, str] | None = Non
         elif default_network:
             initial_networks = [{"source": default_network, "model": "virtio"}]
 
+    quota = driver.quota(wait=True) if hasattr(driver, "quota") and fields else None
     return templates.TemplateResponse(request, "new.html", {
-        "kind": kind, "fields": fields, "error": error,
+        "kind": kind, "fields": fields, "error": error, "quota": quota,
         "description": values.get("description", ""),
         "module": values.get("module", request.query_params.get("module", "")),
         "network_options": network_options, "default_network": default_network,
@@ -316,6 +332,7 @@ def _overview(driver, kind: str, machine) -> dict:
         "last_snap": max(snaps, key=lambda snap: snap.created) if snaps else None,
         "usage": result.get("usage"),
         "ssh": driver.ssh_hint(machine) if hasattr(driver, "ssh_hint") else "",
+        "ssh_user": driver.ssh_user(machine) if hasattr(driver, "ssh_user") else "",
     }
 
 
@@ -568,6 +585,21 @@ def _forget_machine(kind: str, machine_id: str) -> None:
     db.delete_meta(kind, machine_id)
     db.delete_iface_ips(kind, machine_id)
     metrics.forget(kind, machine_id)
+
+
+SSH_USER_RE = re.compile(r"^[a-z_][a-z0-9_.-]{0,31}$")
+
+
+@app.post("/m/{kind}/{machine_id}/ssh-user")
+def set_ssh_user(kind: str, machine_id: str, user: str = Form("")):
+    driver = driver_or_404(kind)
+    if not hasattr(driver, "ssh_user"):
+        raise HTTPException(404)
+    user = user.strip()
+    if not SSH_USER_RE.match(user):
+        return back(kind, machine_id, "info", error="Usuario no válido: minúsculas, números, '_', '.' o '-'.")
+    db.set_setting(kind, machine_id, "ssh_user", user)
+    return back(kind, machine_id, "info", msg=f"Usuario SSH: {user}")
 
 
 @app.get("/m/{kind}/{machine_id}/webconsole")

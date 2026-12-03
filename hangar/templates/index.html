@@ -74,6 +74,17 @@
     <span>{{ "%g" | format(alloc_vcpus) }} vCPU</span>
   </div>
   {% endif %}
+  {% if os_quota %}
+  {% set qi, qc, qr = os_quota.instances, os_quota.cores, os_quota.ram %}
+  {% set q_pct = (qi[0] * 100 // qi[1]) if qi[1] > 0 else 0 %}
+  <div class="capacity {{ 'over' if qi[1] > 0 and qi[0] >= qi[1] }}"
+       title="Cuota de tu proyecto de OpenStack: lo que llevas usado de lo que te deja crear">
+    <span class="badge openstack">OpenStack</span>
+    <span><strong>{{ qi[0] }}</strong> de {{ qi[1] }} instancias</span>
+    <div class="meter"><span class="{{ 'over' if q_pct >= 100 else ('hot' if q_pct >= 80) }}" style="width: {{ [q_pct, 100] | min }}%"></span></div>
+    <span>{{ qc[0] }} de {{ qc[1] }} vCPU · {{ (qr[0] / 1024) | round(1) | replace('.0', '') }} de {{ (qr[1] / 1024) | round(1) | replace('.0', '') }} GiB</span>
+  </div>
+  {% endif %}
 </div>
 
 {% if msg %}<div class="alert ok" data-toast>{{ icon("check") }}<span>{{ msg }}</span></div>{% endif %}

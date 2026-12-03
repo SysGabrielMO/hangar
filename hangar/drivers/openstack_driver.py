@@ -32,6 +32,7 @@ LIST_TTL = 8                # la lista se pide a la nube como mucho cada 8 s
 CATALOG_TTL = 300           # imágenes, flavors, redes… cambian poco
 BUILD_TIMEOUT = 15 * 60
 DELETE_TIMEOUT = 5 * 60
+QUOTA_TTL = 60              # la cuota del proyecto se vuelve a pedir como mucho cada minuto
 SERVER_TTL = 3              # una instancia leída se reutiliza 3 s (la ficha la pide varias veces)
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
@@ -74,7 +75,9 @@ class OpenStackDriver(Driver):
     kind = "openstack"
     label = "OpenStack"
     remote = True                    # no corre en este equipo
-    has_terminal = False             # solo consola web (noVNC)
+    has_terminal = True              # por SSH a la IP flotante (y además la consola web)
+    console_hint = ("SSH a la IP flotante con tu clave. El usuario se cambia en el Resumen "
+                    "de la instancia si no es el de la imagen.")
     live_usage = False               # la API no da el consumo a usuarios normales
     hidden_tabs = ("metrics", "disks", "users")
     delete_needs_stop = False        # se puede borrar encendida, como en el script
@@ -90,6 +93,8 @@ class OpenStackDriver(Driver):
         self._list_cache: tuple[float, list] = (0.0, [])
         self._server_cache: dict[str, tuple[float, object]] = {}
         self._list_error: tuple[float, str] = (0.0, "")
+        self._quota: tuple[float, dict | None] = (0.0, None)
+        self._quota_lock = threading.Lock()
         self._catalog: dict[str, tuple[float, object]] = {}
 
     # --- Conexión y cachés -------------------------------------------------
@@ -124,6 +129,7 @@ class OpenStackDriver(Driver):
             raise DriverError(f"OpenStack: {_err(e)}") from e
 
     def _forget(self) -> None:
+        self._quota = (0.0, self._quota[1])        # se vuelve a pedir, pero se sigue enseñando
         with self._list_lock:
             self._list_cache = (0.0, [])
             self._list_error = (0.0, "")
@@ -147,6 +153,39 @@ class OpenStackDriver(Driver):
 
     def _networks(self):
         return self._cached("networks", lambda: list(self._c().network.networks()))
+
+    # --- Cuota del proyecto ----------------------------------------------------
+
+    def quota(self, wait: bool = False) -> dict | None:
+        """{"instances": (usadas, máximo), "cores": …, "ram": (MiB, MiB)} o None.
+
+        La portada no espera a la nube: devuelve lo que haya guardado (hasta un
+        minuto) y, si está viejo, lo pide por detrás. Con wait=True sí espera."""
+        at, value = self._quota
+        fresh = value is not None and time.monotonic() - at < QUOTA_TTL
+        if fresh:
+            return value
+        if wait:
+            return self._load_quota()
+        if self._quota_lock.acquire(blocking=False):
+            def work():
+                try:
+                    self._load_quota()
+                finally:
+                    self._quota_lock.release()
+            threading.Thread(target=work, daemon=True).start()
+        return value
+
+    def _load_quota(self) -> dict | None:
+        try:
+            a = self._call(lambda: self._c().compute.get_limits().absolute)
+            value = {"instances": (a.instances_used, a.instances),
+                     "cores": (a.total_cores_used, a.total_cores),
+                     "ram": (a.total_ram_used, a.total_ram)}
+        except DriverError:
+            value = None
+        self._quota = (time.monotonic(), value)
+        return value
 
     # --- Lista y ficha -------------------------------------------------------
 
@@ -298,14 +337,40 @@ class OpenStackDriver(Driver):
         out = self._call(self._c().compute.get_server_console_output, server, length=lines)
         return (out or {}).get("output", "") if isinstance(out, dict) else str(out)
 
-    def ssh_hint(self, m: Machine) -> str:
-        """Comando SSH probable: usuario por defecto de la imagen e IP flotante."""
-        floating = [ip for label, ip in m.sections.get("Red", []) if label.endswith("(floating)")]
-        if not floating:
-            return ""
+    @staticmethod
+    def _floating(m: Machine) -> str:
+        return next((ip for label, ip in m.sections.get("Red", [])
+                     if label.endswith("(floating)")), "")
+
+    def ssh_user(self, m: Machine) -> str:
+        """El usuario guardado para esta instancia o, si no hay, el de su imagen."""
+        from .. import db
         image = dict(m.sections.get("General", [])).get("Imagen", "").lower()
-        user = next((u for key, u in USUARIOS_IMAGEN.items() if key in image), "usuario")
-        return f"ssh {user}@{floating[0]}"
+        default = next((u for key, u in USUARIOS_IMAGEN.items() if key in image), "debian")
+        return db.get_setting(self.kind, m.id, "ssh_user", default)
+
+    def ssh_hint(self, m: Machine) -> str:
+        """Comando SSH para copiar: usuario e IP flotante."""
+        ip = self._floating(m)
+        return f"ssh {self.ssh_user(m)}@{ip}" if ip else ""
+
+    def console_command(self, machine_id: str) -> list[str]:
+        """Terminal de Hangar = SSH a la IP flotante. Cada instancia tiene su propio
+        known_hosts: OpenStack reutiliza las IPs flotantes y, con uno común, la
+        siguiente instancia con la misma IP daría «REMOTE HOST IDENTIFICATION HAS CHANGED»."""
+        m = self.get(machine_id)
+        if m.state != "running":
+            raise DriverError("La instancia está apagada.")
+        ip = self._floating(m)
+        if not ip:
+            raise DriverError("Esta instancia no tiene IP flotante: Hangar no puede llegar a ella "
+                              "por SSH. Usa la consola web o asígnale una IP flotante en Horizon.")
+        from .. import db
+        known = db.DB_PATH.parent / "ssh" / f"known_hosts-{m.id}"
+        known.parent.mkdir(parents=True, exist_ok=True)
+        return ["ssh", "-o", "StrictHostKeyChecking=accept-new",
+                "-o", f"UserKnownHostsFile={known}", "-o", "ConnectTimeout=10",
+                "-o", "ServerAliveInterval=30", f"{self.ssh_user(m)}@{ip}"]
 
     # --- Lo que OpenStack no da ----------------------------------------------
 
@@ -317,9 +382,6 @@ class OpenStackDriver(Driver):
 
     def users(self, machine_id: str) -> list[User]:
         raise DriverError("Los usuarios de una instancia de OpenStack no se pueden leer desde fuera.")
-
-    def console_command(self, machine_id: str) -> list[str]:
-        raise DriverError("Las instancias de OpenStack se abren con la consola web.")
 
     # --- Red ----------------------------------------------------------------
 
@@ -676,6 +738,8 @@ class OpenStackDriver(Driver):
                 raise DriverError("OpenStack tarda en borrar la instancia; mira la lista en un rato.")
             time.sleep(2)
         note(f"Instancia «{server.name}» borrada.")
+        from .. import db
+        (db.DB_PATH.parent / "ssh" / f"known_hosts-{server.id}").unlink(missing_ok=True)
 
         for vol in vols:
             # Tras borrar la instancia, el volumen tarda un poco en quedar libre

@@ -211,7 +211,8 @@ hangar/
   modules.py           preparar/recoger el laboratorio y exportación
   metrics.py           consumo de CPU/RAM para la pestaña Rendimiento
   jobs.py              tareas en segundo plano
-  db.py                módulo, descripción, notas y etiquetas (SQLite en data/)
+  db.py                módulo, descripción, notas y etiquetas (SQLite en ~/.local/share/hangar)
+  health.py            página «Estado»: qué funciona, qué no y cómo arreglarlo
   drivers/
     base.py            modelo Machine y la interfaz común de los drivers
     kvm.py             libvirt (qemu:///system)
@@ -378,12 +379,18 @@ ninguno, Hangar funciona igual y simplemente no enseña OpenStack
   IPs flotantes (o solo las desasocia, si desmarcas la casilla) y, si quieres,
   borra también los volúmenes. Se puede borrar encendida y va en segundo plano.
 - **Arrancar, apagar, reiniciar** desde la portada o la ficha, también en lote.
-- **Consola web**: abre la consola noVNC de OpenStack en otra pestaña.
+- **Consola**: la terminal de Hangar entra por **SSH** a la IP flotante, con
+  tu clave, igual que las de KVM o Docker (también en la página de consolas en
+  pestañas). El usuario es el de la imagen (`debian`, `ubuntu`…); si tu
+  cloud-init crea otro, cámbialo en el Resumen de la instancia (*Usuario SSH*).
+  Cada instancia tiene su propio `known_hosts`, porque OpenStack reutiliza las
+  IPs flotantes. Sin IP flotante queda la **Consola web** (noVNC).
+- **Cuota**: la portada enseña cuántas instancias, vCPU y RAM llevas usadas de
+  tu proyecto, y el formulario de alta lo recuerda antes de crear.
 - **Renombrar** desde Ajustes. El flavor se cambia desde Horizon.
 
 No hay pestañas de Rendimiento ni Usuarios para OpenStack: la nube no da el
-consumo de las instancias a usuarios normales y no se puede entrar dentro sin
-SSH. Tampoco cuentan para la RAM de este equipo. La lista se pide a la nube
+consumo de las instancias a usuarios normales. Tampoco cuentan para la RAM de este equipo. La lista se pide a la nube
 como mucho cada 8 s; si no hay conexión con ella (fuera del instituto, sin
 VPN), la portada lo avisa y no vuelve a esperar hasta pasados 30 s.
 
@@ -394,6 +401,24 @@ tamaño en GiB, pool activo, formato (qcow2/raw) y bus (virtio/SCSI/SATA). Se
 crea un volumen nuevo en el pool y se conecta en caliente si la VM lo admite;
 si no, queda en la configuración para el próximo arranque. El disco se crea
 vacío: después hay que formatearlo y montarlo dentro de la VM.
+
+## Tus datos y la página de Estado
+
+Las notas, descripciones, módulos, IPs anotadas y usuarios SSH se guardan en
+`~/.local/share/hangar/hangar.db` (o en `HANGAR_DATA_DIR`), **fuera de la
+carpeta de Hangar**: borrar y volver a clonar Hangar ya no se los lleva. Si
+venías de una versión anterior, la primera vez que abras Hangar los mueve solo
+desde `data/hangar.db` (la copia vieja queda como `data/hangar.db.movida`).
+
+**Estado** (en la barra lateral) dice qué funciona y qué no, y para cada
+problema da la orden que lo arregla, lista para copiar: si estás en la última
+versión y si `origin` apunta al repositorio oficial, si falta `libxcb-cursor0`,
+si la GPU quedó desactivada, si tienes acceso a libvirt y Docker, si el ayudante
+de LXC está instalado y al día, y qué `clouds.yaml` usa OpenStack y cuánta cuota
+te queda. Desde ahí también se **descarga una copia de seguridad** de tus datos
+y se **restaura** (la actual se guarda al lado como `hangar.antes-de-restaurar.db`).
+
+**Si algo no funciona, mira primero Estado.**
 
 ## Problemas frecuentes
 

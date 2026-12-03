@@ -5,6 +5,9 @@ from fastapi.testclient import TestClient
 
 # Los tests nunca hablan con una nube de verdad, aunque haya clouds.yaml
 os.environ["HANGAR_OPENSTACK"] = "0"
+# ...ni escriben en la base de datos de verdad
+import tempfile  # noqa: E402
+os.environ["HANGAR_DATA_DIR"] = tempfile.mkdtemp(prefix="hangar-tests-")
 
 from hangar.main import app  # noqa: E402
 

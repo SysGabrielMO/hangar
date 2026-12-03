@@ -165,6 +165,40 @@ document.querySelectorAll("select[data-autosubmit]").forEach((select) => {
   select.addEventListener("change", () => select.form.submit());
 });
 
+// Elegir un fichero lo envía, pasando por el diálogo de confirmación del formulario
+document.querySelectorAll("input[type=file][data-autosubmit]").forEach((input) => {
+  input.addEventListener("change", () => {
+    if (input.files.length) input.form.requestSubmit();
+  });
+});
+
+// Página de estado: ¿hay una versión nueva en GitHub? (se pregunta aparte: tarda)
+(async () => {
+  const row = document.getElementById("version-remote");
+  if (!row) return;
+  const text = row.querySelector(".js-version-text");
+  const mark = row.querySelector(".status-mark");
+  const fix = row.querySelector(".js-version-fix");
+  const show = (state, message) => {
+    mark.className = `status-mark ${state}`;
+    text.textContent = message;
+    text.classList.toggle("muted", state === "off");
+  };
+  try {
+    const response = await fetch(row.dataset.url, { headers: { Accept: "application/json" } });
+    const data = await response.json();
+    if (data.state === "current") show("ok", `Estás en la última versión (comprobado a las ${data.checked}).`);
+    else if (data.state === "behind") {
+      show("warn", "Hay una versión nueva. Actualiza y vuelve a abrir Hangar.");
+      fix.hidden = false;
+    } else if (data.state === "ahead") show("ok", "Tienes cambios tuyos encima de la última versión.");
+    else if (data.state === "norepo") show("off", "No se puede comprobar: no es un repositorio git.");
+    else show("off", "No se ha podido preguntar a GitHub (¿sin conexión?).");
+  } catch (error) {
+    show("off", "No se ha podido preguntar a GitHub (¿sin conexión?).");
+  }
+})();
+
 // Filas de tabla clicables, salvo cuando se pulsa un enlace, botón o select
 document.querySelectorAll("tr[data-href]").forEach((row) => {
   row.addEventListener("click", (event) => {
@@ -272,12 +306,10 @@ function powerButtons(m) {
   const label = running ? "Apagar" : (m.state === "paused" ? "Reanudar" : "Arrancar");
   const name = escapeHtml(m.name);
   const base = `/m/${encodeURIComponent(m.kind)}/${encodeURIComponent(m.id)}`;
-  const web = m.kind === "openstack";      // sin terminal en Hangar: consola web de la nube
-  const consoleLink = !running ? "" : web
-    ? `<a class="btn small icon-only ghost" href="${base}/webconsole" target="_blank" rel="noopener"
-         title="Abrir la consola web" aria-label="Consola web de ${name}">${icon("terminal")}</a>`
-    : `<a class="btn small icon-only ghost" href="${base}?console=1" title="Abrir consola"
-         aria-label="Consola de ${name}">${icon("terminal")}</a>`;
+  const consoleLink = running
+    ? `<a class="btn small icon-only ghost" href="${base}?console=1" title="Abrir consola"
+         aria-label="Consola de ${name}">${icon("terminal")}</a>`
+    : "";
   return `${consoleLink}<button class="btn small icon-only power" type="button"
     data-power="${running ? "stop" : "start"}" data-kind="${escapeHtml(m.kind)}"
     data-id="${escapeHtml(m.id)}" data-name="${name}" title="${label}"

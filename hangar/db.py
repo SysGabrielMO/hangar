@@ -6,6 +6,8 @@ con cada máquina por (tipo, id).
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -13,7 +15,39 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-DB_PATH = Path(__file__).resolve().parent.parent / "data" / "hangar.db"
+def _data_dir() -> Path:
+    """Fuera del repositorio, para que borrar y volver a clonar Hangar no se
+    lleve las notas: ~/.local/share/hangar (o HANGAR_DATA_DIR)."""
+    if os.environ.get("HANGAR_DATA_DIR"):
+        return Path(os.environ["HANGAR_DATA_DIR"]).expanduser()
+    base = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+    return Path(base) / "hangar"
+
+
+DB_PATH = _data_dir() / "hangar.db"
+# Donde estaba antes (dentro del repositorio): se mueve sola la primera vez
+LEGACY_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "hangar.db"
+
+
+def migrate_legacy(path: Path | None = None, legacy: Path | None = None) -> str:
+    """Si la base de datos sigue en data/ del repositorio y en su sitio nuevo no hay
+    ninguna, la copia allí y deja la vieja renombrada. Devuelve qué ha hecho."""
+    path, legacy = path or DB_PATH, legacy or LEGACY_DB_PATH
+    if path.exists() or not legacy.exists() or path.resolve() == legacy.resolve():
+        return ""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Copia consistente aunque alguien la tenga abierta
+    src = sqlite3.connect(legacy)
+    try:
+        dst = sqlite3.connect(path)
+        with dst:
+            src.backup(dst)
+        dst.close()
+    finally:
+        src.close()
+    moved = legacy.with_name(legacy.name + ".movida")
+    shutil.move(legacy, moved)
+    return f"Datos movidos de {legacy} a {path} (la copia vieja queda en {moved})."
 
 # Módulos del grado; el orden es el de la portada
 MODULES = {
@@ -44,6 +78,15 @@ CREATE TABLE IF NOT EXISTS iface_ip (
     ip         TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
     PRIMARY KEY (kind, id, iface)
+);
+
+CREATE TABLE IF NOT EXISTS machine_setting (
+    kind       TEXT NOT NULL,
+    id         TEXT NOT NULL,
+    key        TEXT NOT NULL,
+    value      TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (kind, id, key)
 );
 
 CREATE TABLE IF NOT EXISTS last_ip (
@@ -77,7 +120,7 @@ _ready_lock = threading.Lock()
 
 def _connect() -> sqlite3.Connection:
     path = DB_PATH
-    path.parent.mkdir(exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     existed = path.exists()           # si alguien borró el fichero, hay que recrear las tablas
     conn = sqlite3.connect(path, timeout=10)
     conn.row_factory = sqlite3.Row
@@ -125,6 +168,29 @@ def get_meta(kind: str, machine_id: str) -> Meta:
 def delete_meta(kind: str, machine_id: str) -> None:
     with _db() as conn:
         conn.execute("DELETE FROM meta WHERE kind = ? AND id = ?", (kind, machine_id))
+        conn.execute("DELETE FROM machine_setting WHERE kind = ? AND id = ?", (kind, machine_id))
+
+
+def get_setting(kind: str, machine_id: str, key: str, default: str = "") -> str:
+    """Un ajuste suelto de una máquina (p. ej. el usuario SSH de una instancia)."""
+    with _db() as conn:
+        r = conn.execute("SELECT value FROM machine_setting WHERE kind = ? AND id = ? AND key = ?",
+                         (kind, machine_id, key)).fetchone()
+    return r["value"] if r and r["value"] else default
+
+
+def set_setting(kind: str, machine_id: str, key: str, value: str) -> None:
+    value = value.strip()
+    with _db() as conn:
+        if not value:
+            conn.execute("DELETE FROM machine_setting WHERE kind = ? AND id = ? AND key = ?",
+                         (kind, machine_id, key))
+            return
+        conn.execute(
+            """INSERT INTO machine_setting (kind, id, key, value, updated_at) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT (kind, id, key) DO UPDATE SET
+                 value = excluded.value, updated_at = excluded.updated_at""",
+            (kind, machine_id, key, value, datetime.now().isoformat(timespec="seconds")))
 
 
 def get_iface_ips(kind: str, machine_id: str) -> dict[str, str]:
@@ -236,3 +302,60 @@ def set_module(kind: str, machine_id: str, module: str) -> None:
                ON CONFLICT (kind, id) DO UPDATE SET module = excluded.module""",
             (kind, machine_id, module, now),
         )
+
+
+# --- Copia de seguridad ------------------------------------------------------
+
+def backup_bytes() -> bytes:
+    """Copia completa y consistente de la base de datos, para descargarla."""
+    import tempfile
+    with _db() as conn, tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "copia.db"
+        dst = sqlite3.connect(target)
+        conn.backup(dst)
+        dst.close()
+        return target.read_bytes()
+
+
+def stats() -> dict[str, int]:
+    """Cuánto hay guardado (para la página de estado)."""
+    with _db() as conn:
+        one = lambda sql: conn.execute(sql).fetchone()[0]
+        return {
+            "machines": one("SELECT COUNT(*) FROM meta"),
+            "notes": one("SELECT COUNT(*) FROM meta WHERE notes != ''"),
+            "modules": one("SELECT COUNT(*) FROM meta WHERE module != ''"),
+            "ips": one("SELECT COUNT(*) FROM iface_ip"),
+        }
+
+
+def restore(data: bytes) -> dict[str, int]:
+    """Sustituye la base de datos por una copia descargada antes. Comprueba que
+    sea de Hangar; la actual se guarda al lado por si acaso."""
+    import tempfile
+    if not data.startswith(b"SQLite format 3\x00"):
+        raise ValueError("Ese fichero no es una copia de Hangar (no es una base de datos SQLite).")
+    with tempfile.TemporaryDirectory() as tmp:
+        candidate = Path(tmp) / "nueva.db"
+        candidate.write_bytes(data)
+        try:
+            conn = sqlite3.connect(candidate)
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            conn.execute("PRAGMA integrity_check").fetchone()
+            conn.close()
+        except sqlite3.DatabaseError as e:
+            raise ValueError(f"El fichero está dañado: {e}") from e
+        if "meta" not in tables:
+            raise ValueError("Ese fichero no es una copia de Hangar (no tiene sus tablas).")
+        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        if DB_PATH.exists():
+            shutil.copy2(DB_PATH, DB_PATH.with_name("hangar.antes-de-restaurar.db"))
+        src = sqlite3.connect(candidate)
+        dst = sqlite3.connect(DB_PATH)
+        with dst:
+            src.backup(dst)
+        src.close()
+        dst.close()
+    with _ready_lock:
+        _ready.discard(DB_PATH)          # que se apliquen las migraciones a la restaurada
+    return stats()

@@ -298,8 +298,8 @@ def with_cloud(cloud, monkeypatch):
 
 def test_machine_page_offers_web_console_and_hides_local_tabs(client, with_cloud):
     page = client.get(f"/m/openstack/{UUID}").text
-    assert f"/m/openstack/{UUID}/webconsole" in page
-    assert 'id="console-toggle"' not in page
+    assert f"/m/openstack/{UUID}/webconsole" in page      # consola web…
+    assert 'id="console-toggle"' in page                    # …y terminal SSH de Hangar
     assert "?tab=metrics" not in page and "?tab=users" not in page
     assert "ssh debian@172.22.200.9" in page
 
@@ -330,10 +330,14 @@ def test_index_does_not_count_cloud_ram_for_this_host(client, monkeypatch):
                 Machine("openstack", "b", "nube", "running", memory_mib=8192, vcpus=4)]
     monkeypatch.setattr(main, "list_all", lambda: (machines, {}))
     monkeypatch.setattr(db, "all_meta", lambda: {})
-    monkeypatch.setitem(DRIVERS, "openstack", OpenStackDriver())
+    driver = OpenStackDriver()
+    monkeypatch.setattr(driver, "quota", lambda wait=False: {
+        "instances": (7, 10), "cores": (7, 24), "ram": (7168, 24576)})
+    monkeypatch.setitem(DRIVERS, "openstack", driver)
     page = client.get("/").text
     assert "RAM configurada <strong>1.0 GiB</strong>" in page
-    assert "en la nube" in page and "/webconsole" in page
+    assert "en la nube" in page
+    assert "<strong>7</strong> de 10 instancias" in page and "7 de 24 vCPU" in page
 
 
 def test_unreachable_cloud_is_not_retried_on_every_refresh(cloud):
@@ -348,3 +352,51 @@ def test_unreachable_cloud_is_not_retried_on_every_refresh(cloud):
         with pytest.raises(DriverError, match="No se puede conectar"):
             driver.list()
     assert len(calls) == 1
+
+
+# --- Cuota y terminal SSH -------------------------------------------------------
+
+def test_quota_does_not_make_the_home_page_wait(cloud, monkeypatch):
+    driver, fake = cloud
+    calls = []
+    original = fake.compute.get_limits
+
+    def slow():
+        calls.append(1)
+        return original()
+    fake.compute.get_limits = slow
+    assert driver.quota(wait=True)["instances"] == (3, 10)
+    assert driver.quota() == {"instances": (3, 10), "cores": (3, 24), "ram": (3072, 24576)}
+    assert len(calls) == 1                     # la segunda sale de la caché
+
+
+def test_ssh_console_uses_floating_ip_user_and_a_known_hosts_per_instance(cloud, monkeypatch):
+    driver, fake = cloud
+    monkeypatch.setattr(db, "get_setting", lambda kind, mid, key, default="": default)
+    cmd = driver.console_command(UUID)
+    assert cmd[0] == "ssh" and cmd[-1] == "debian@172.22.200.9"
+    known = next(a for a in cmd if a.startswith("UserKnownHostsFile="))
+    assert known.endswith(f"known_hosts-{UUID}")
+    monkeypatch.setattr(db, "get_setting", lambda kind, mid, key, default="": "gabriel")
+    assert driver.console_command(UUID)[-1] == "gabriel@172.22.200.9"
+
+
+def test_ssh_console_needs_a_floating_ip_and_a_running_instance(cloud):
+    driver, fake = cloud
+    fake.servers[UUID].addresses = {"Red de prueba": [{"addr": "10.0.0.5", "OS-EXT-IPS:type": "fixed"}]}
+    with pytest.raises(DriverError, match="IP flotante"):
+        driver.console_command(UUID)
+    fake.servers[UUID].status = "SHUTOFF"
+    driver._forget()
+    with pytest.raises(DriverError, match="apagada"):
+        driver.console_command(UUID)
+
+
+def test_ssh_user_route_validates_and_saves(client, with_cloud, monkeypatch):
+    saved = []
+    monkeypatch.setattr(db, "set_setting", lambda *a: saved.append(a))
+    bad = client.post(f"/m/openstack/{UUID}/ssh-user", data={"user": "rm -rf /"}, follow_redirects=False)
+    assert "error=" in bad.headers["location"] and not saved
+    ok = client.post(f"/m/openstack/{UUID}/ssh-user", data={"user": "gabriel"}, follow_redirects=False)
+    assert "msg=" in ok.headers["location"]
+    assert saved == [("openstack", UUID, "ssh_user", "gabriel")]

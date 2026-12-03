@@ -53,7 +53,7 @@
     {% if meta.description %}<p class="lead">{{ meta.description }}</p>{% endif %}
   </div>
   <div class="actions">
-    {% if m.state == "running" and not driver.has_terminal %}
+    {% if m.state == "running" and driver.console_url is defined %}
     <a class="btn" href="{{ base_url }}/webconsole" target="_blank" rel="noopener"
        title="Abre la consola web (noVNC) de OpenStack en otra pestaña">{{ icon("terminal") }}<span>Consola web</span>{{ icon("external") }}</a>
     {% endif %}
@@ -138,6 +138,16 @@
     {% if ov.ssh %}
     <div class="ov-ssh"><span class="muted small">Entrar por SSH</span>
       <button class="copy" type="button" data-copy="{{ ov.ssh }}" title="Copiar el comando">{{ ov.ssh }}{{ icon("copy") }}</button></div>
+    {% if ov.ssh_user %}
+    <details class="fold">
+      <summary>Usuario SSH: {{ ov.ssh_user }}</summary>
+      <form method="post" action="{{ base_url }}/ssh-user" class="inline-form">
+        <label>Usuario <input name="user" value="{{ ov.ssh_user }}" autocomplete="off" pattern="[a-z_][a-z0-9_.-]{0,31}" required></label>
+        <button class="btn small">Guardar</button>
+      </form>
+      <p class="muted small">El de la consola de Hangar y el del comando de arriba. Pon el que crea tu cloud-init (p. ej. el tuyo) si no es el de la imagen.</p>
+    </details>
+    {% endif %}
     {% endif %}
     {% else %}
     <div class="empty-state compact">
