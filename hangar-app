@@ -43,6 +43,8 @@ if [[ -z "${WAYLAND_DISPLAY:-}" && -z "${QT_QPA_PLATFORM:-}" ]] \
 fi
 
 prepare_env requirements.txt requirements-desktop.txt
+# Si el icono cambió en una actualización, que el menú y el dock enseñen el nuevo
+./scripts/install-desktop.sh --icon || true
 
 gpu=$(.venv/bin/python -c "from hangar.desktop import use_gpu; print(int(use_gpu()))")
 code=0
