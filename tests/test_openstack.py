@@ -337,7 +337,8 @@ def test_index_does_not_count_cloud_ram_for_this_host(client, monkeypatch):
     page = client.get("/").text
     assert "RAM configurada <strong>1.0 GiB</strong>" in page
     assert "en la nube" in page
-    assert "<strong>7</strong> de 10 instancias" in page and "7 de 24 vCPU" in page
+    assert "Usada 7 de 10" in page and "Usada 7 de 24" in page and "Usada 7GB de 24GB" in page
+    assert "--pct: 70.0%" in page                       # el quesito de instancias, al 70 %
 
 
 def test_unreachable_cloud_is_not_retried_on_every_refresh(cloud):

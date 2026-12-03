@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_fields.html" import render_fields %}
+{% from "_quota.html" import quota_pies %}
 {% block title %}Nueva máquina · Hangar{% endblock %}
 {% set kind_help = {
   "kvm": "Máquina virtual completa: desde una ISO, una imagen cloud o clonando otra.",
@@ -35,12 +36,13 @@
 {% if error %}<div class="alert error">{{ icon("alert") }}<span>{{ error }}</span></div>{% endif %}
 
 {% if quota %}
-{% set qi, qc, qr = quota.instances, quota.cores, quota.ram %}
-<div class="alert {{ 'error' if qi[1] > 0 and qi[0] >= qi[1] else 'info' }} quota-note">
-  {{ icon("info") }}<span>Tu proyecto lleva <strong>{{ qi[0] }} de {{ qi[1] }} instancias</strong>,
-    {{ qc[0] }} de {{ qc[1] }} vCPU y {{ (qr[0] / 1024) | round(1) | replace('.0', '') }} de {{ (qr[1] / 1024) | round(1) | replace('.0', '') }} GiB de RAM.
-    {% if qi[1] > 0 and qi[0] >= qi[1] %}Borra alguna antes de crear otra.{% endif %}</span>
-</div>
+<section class="card quota-card">
+  <h2>{{ icon("cpu") }}Cuota de tu proyecto</h2>
+  {{ quota_pies(quota) }}
+  {% if quota.instances[1] > 0 and quota.instances[0] >= quota.instances[1] %}
+  <div class="alert error">{{ icon("alert") }}<span>Has llegado al máximo de instancias: borra alguna antes de crear otra.</span></div>
+  {% endif %}
+</section>
 {% endif %}
 
 {% if fields %}

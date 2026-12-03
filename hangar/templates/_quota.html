@@ -1,0 +1,21 @@
+{# Cuota del proyecto de OpenStack como los quesitos de Horizon:
+   Instancias, vCPUs y RAM, cada uno con «Usada X de Y». compact = portada. #}
+{% macro gb(mib) %}{{ ((mib / 1024) | round(1) | string).replace('.0', '') }}{% endmacro %}
+{% macro quota_pies(q, compact=false) %}
+<div class="quota-pies {{ 'compact' if compact }}" title="Cuota de tu proyecto de OpenStack: lo que llevas usado de lo que te deja crear">
+  {% for label, used, total, unit in [("Instancias", q.instances[0], q.instances[1], ""),
+                                      ("vCPUs", q.cores[0], q.cores[1], ""),
+                                      ("RAM", q.ram[0], q.ram[1], "GB")] %}
+  {% set pct = ((used * 100 / total) if total > 0 else 0) | round(1) %}
+  {% set shown = ([pct, 2] | max) if used > 0 else 0 %}
+  <figure class="quota-pie {{ 'over' if pct >= 100 else ('hot' if pct >= 80) }}">
+    <span class="pie" style="--pct: {{ [shown, 100] | min }}%" role="img"
+          aria-label="{{ label }}: usada {{ used if not unit else gb(used) ~ ' GB' }} de {{ total if not unit else gb(total) ~ ' GB' }}"></span>
+    <figcaption>
+      <strong>{{ label }}</strong>
+      <span>Usada {% if unit %}{{ gb(used) }}GB de {{ gb(total) }}GB{% else %}{{ used }} de {{ total }}{% endif %}</span>
+    </figcaption>
+  </figure>
+  {% endfor %}
+</div>
+{% endmacro %}

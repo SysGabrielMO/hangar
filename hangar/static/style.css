@@ -596,7 +596,30 @@ pre.log { max-height: 58vh; white-space: pre-wrap; overflow-wrap: anywhere; back
 .kind-tab.active { background: var(--sign-ink); border-color: var(--signal); color: #e7e9eb; }
 .kind-tab.active span { color: #b9c0c7; }
 .kind-tab strong { font-size: 15px; }
-.quota-note { max-width: 860px; }
+/* Cuota de OpenStack: quesitos como los de Horizon */
+.quota-card { max-width: 860px; margin-bottom: 18px; }
+.quota-pies { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.quota-pie { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.pie {
+  --size: 76px; --used: var(--accent);
+  display: block; width: var(--size); height: var(--size); border-radius: 50%; flex: none;
+  background: conic-gradient(var(--used) 0 var(--pct), var(--code-bg) var(--pct) 100%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border-strong) 60%, transparent);
+}
+.quota-pie.hot .pie { --used: var(--paused); }
+.quota-pie.over .pie { --used: var(--danger); }
+.quota-pie figcaption { display: flex; flex-direction: column; gap: 2px; }
+.quota-pie figcaption strong { font-family: var(--font-sign); font-size: 16px; }
+.quota-pie figcaption span { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+/* En la portada, en una línea: quesito pequeño y el texto al lado */
+.os-capacity { gap: 10px; }
+.quota-pies.compact { display: flex; gap: 16px; }
+.quota-pies.compact .quota-pie { flex-direction: row; gap: 7px; text-align: left; }
+.quota-pies.compact .pie { --size: 22px; }
+.quota-pies.compact figcaption { gap: 0; line-height: 1.2; }
+.quota-pies.compact figcaption strong { font-size: 13px; }
+.quota-pies.compact figcaption span { font-size: 12px; }
+@media (max-width: 640px) { .quota-pies.compact { flex-wrap: wrap; gap: 8px 14px; } .quota-pies:not(.compact) { gap: 8px; } .pie { --size: 60px; } }
 .kind-tab span { color: var(--muted); font-size: 12.5px; line-height: 1.35; }
 
 /* --- Diálogo de confirmación y avisos flotantes -------------------------- */
