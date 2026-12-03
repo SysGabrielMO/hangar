@@ -74,6 +74,12 @@
 
   <div class="content">
     <main>
+      {% set hv = hangar_version() %}
+      <div class="alert warn update-banner" id="update-banner" {{ "hidden" if not hv.stale }}>
+        {{ icon("download") }}
+        <span class="js-update-text">{% if hv.full %}Hangar se ha actualizado y esta versión trae librerías nuevas: <strong>ciérralo y vuelve a abrirlo</strong>.{% else %}Hangar se ha actualizado, pero sigue funcionando con la versión anterior hasta que se reinicie.{% endif %}</span>
+        <button class="btn small primary js-restart" type="button" {{ "hidden" if hv.full or not hv.can_restart }}>{{ icon("restart") }} Reiniciar Hangar</button>
+      </div>
       {% block content %}{% endblock %}
     </main>
   </div>

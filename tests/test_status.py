@@ -188,7 +188,7 @@ def test_update_pulls_fast_forward_from_the_official_repo(monkeypatch):
     health.update(lines.append)
     pull = next(c for c in calls if c[0] == "pull")
     assert pull == ("pull", "--ff-only", "https://github.com/SysGabrielMO/hangar.git", "main")
-    assert any("vuelve a abrirlo" in line for line in lines)
+    assert any("Reiniciando Hangar" in line or "vuelve a abrirlo" in line for line in lines)
 
 
 @pytest.mark.parametrize("output, message", [
@@ -212,3 +212,50 @@ def test_update_button_is_on_the_status_page(client, tmp_db, monkeypatch):
     monkeypatch.setattr(health, "list_all", lambda: ([], {}))
     page = client.get("/status").text
     assert 'action="/status/update"' in page
+
+
+
+# --- Código nuevo sin cargar y reinicio ----------------------------------------------
+
+def test_version_state_notices_new_code_and_launcher_changes(monkeypatch, tmp_path):
+    from hangar import version
+    code, launcher = tmp_path / "hangar", tmp_path / "requirements.txt"
+    code.mkdir()
+    (code / "main.py").write_text("v1")
+    launcher.write_text("fastapi")
+    monkeypatch.setattr(version, "CODE", [code])
+    monkeypatch.setattr(version, "LAUNCHER", [launcher])
+    monkeypatch.setattr(version, "STARTED_CODE", version._code())
+    monkeypatch.setattr(version, "STARTED_LAUNCHER", version._launcher())
+    monkeypatch.setattr(version, "_cache", (0.0, {}))
+    assert version.state()["stale"] is False
+
+    (code / "main.py").write_text("v2 más larga")
+    monkeypatch.setattr(version, "_cache", (0.0, {}))
+    assert version.state() | {"can_restart": True} == {"stale": True, "full": False, "can_restart": True}
+
+    launcher.write_text("fastapi\nnueva-libreria")
+    monkeypatch.setattr(version, "_cache", (0.0, {}))
+    assert version.state()["full"] is True
+
+
+def test_restart_route(client, monkeypatch):
+    from hangar import main, version
+    calls = []
+    monkeypatch.setattr(version, "restart_soon", lambda delay=0.6: calls.append(delay))
+    monkeypatch.setattr(version, "state", lambda: {"stale": True, "full": False, "can_restart": True})
+    assert client.post("/restart").json() == {"restarting": True} and calls
+    monkeypatch.setattr(version, "state", lambda: {"stale": True, "full": True, "can_restart": True})
+    response = client.post("/restart")
+    assert response.status_code == 409 and "cierra Hangar" in response.json()["detail"]
+
+
+def test_update_banner_only_when_there_is_new_code(client, monkeypatch, tmp_db):
+    from hangar import version
+    monkeypatch.setattr(health, "list_all", lambda: ([], {}))
+    monkeypatch.setattr(version, "state", lambda: {"stale": False, "full": False, "can_restart": True})
+    assert 'id="update-banner" hidden' in client.get("/status").text
+    monkeypatch.setattr(version, "state", lambda: {"stale": True, "full": False, "can_restart": True})
+    page = client.get("/status").text
+    assert 'id="update-banner" hidden' not in page
+    assert "Reiniciar Hangar" in page

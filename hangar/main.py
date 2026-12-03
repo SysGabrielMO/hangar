@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import console, db, health, jobs, metrics, modules, networks
+from . import console, db, health, jobs, metrics, modules, networks, version
 from .common import (ACCESS_TOKEN, BASE, NO_MODULE, SETTINGS_SECTIONS, TOKEN_COOKIE, back,
                      driver_or_404, find_machine, host_allowed, host_stats, invalidate_list,
                      list_all, machine_name, pop_notices, push_notice, safe_next, same_origin,
@@ -760,6 +760,7 @@ def api_status():
         "host": host_stats(),
         "errors": errors,
         "notices": pop_notices(),
+        "version": version.state(),
         # Consumo en vivo de las encendidas (solo se pregunta a los tipos que tengan alguna)
         "usage": metrics.sample_all({m.kind for m in machines if m.state == "running"}),
     }
@@ -795,6 +796,27 @@ def api_delete_plan(kind: str, machine_id: str):
     }
 
 
+@app.get("/api/version-state")
+def api_version_state():
+    """¿Hay código nuevo sin cargar? (lo consulta el aviso de reiniciar)."""
+    return version.state()
+
+
+@app.post("/restart")
+def restart():
+    """Reinicia el servidor de Hangar para cargar el código nuevo. La ventana de la
+    aplicación sigue abierta; la página espera a que vuelva y se recarga."""
+    state = version.state()
+    if state["full"]:
+        return JSONResponse({"detail": "Esta actualización cambia el lanzador o las librerías: "
+                                       "cierra Hangar y vuelve a abrirlo."}, status_code=409)
+    if not state["can_restart"]:
+        return JSONResponse({"detail": "Hangar está en modo desarrollo (--reload): ya se recarga solo."},
+                            status_code=409)
+    version.restart_soon()
+    return {"restarting": True}
+
+
 @app.get("/api/host")
 def api_host():
     """Memoria, carga y disco del host: lo refresca la barra lateral."""
@@ -807,7 +829,7 @@ def api_job(job_id: str):
     job = jobs.JOBS.get(job_id)
     if not job:
         raise HTTPException(404, "Esa tarea no existe (¿se reinició Hangar?)")
-    return {"status": job.status, "lines": job.lines, "error": job.error,
+    return {"status": job.status, "lines": job.lines, "error": job.error, "after": job.after,
             "url": job.link or (f"/m/{job.kind}/{quote(job.result_id)}?tab={job.tab}"
                                 if job.status == "done" else "")}
 

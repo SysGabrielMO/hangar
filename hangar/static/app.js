@@ -41,6 +41,60 @@ document.querySelectorAll(".alert[data-toast]").forEach((alert) => {
   history.replaceState(null, "", url.pathname + url.search + url.hash);
 })();
 
+// --- Reiniciar Hangar tras una actualización -----------------------------------
+// El servidor se reinicia (mismo proceso, misma ventana) y la página espera a que
+// vuelva con la versión nueva antes de recargarse.
+async function restartHangar(target) {
+  let response;
+  try {
+    response = await fetch("/restart", { method: "POST", headers: { Accept: "application/json" } });
+  } catch (error) {
+    toast("No se pudo reiniciar Hangar.", true);
+    return;
+  }
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    toast(data.detail || "No se pudo reiniciar Hangar.", true);
+    return;
+  }
+  const overlay = document.createElement("div");
+  overlay.className = "restart-overlay";
+  overlay.innerHTML = '<div><span class="spinner"></span><strong>Reiniciando Hangar…</strong>'
+    + '<span>Vuelve en unos segundos con la versión nueva.</span></div>';
+  document.body.appendChild(overlay);
+  const started = Date.now();
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  while (Date.now() - started < 45000) {
+    try {
+      const check = await fetch("/api/version-state", { cache: "no-store" });
+      if (check.ok && !(await check.json()).stale) {
+        if (target) location.href = target; else location.reload();
+        return;
+      }
+    } catch (error) {
+      // todavía arrancando
+    }
+    await new Promise((resolve) => setTimeout(resolve, 600));
+  }
+  overlay.remove();
+  toast("Hangar tarda en volver. Si no responde, ciérralo y vuelve a abrirlo.", true);
+}
+
+document.addEventListener("click", (event) => {
+  if (event.target.closest(".js-restart")) restartHangar();
+});
+
+function showUpdateBanner(state) {
+  const banner = document.getElementById("update-banner");
+  if (!banner || !state) return;
+  banner.hidden = !state.stale;
+  if (state.full) {
+    banner.querySelector(".js-update-text").innerHTML = "Hangar se ha actualizado y esta versión trae "
+      + "librerías nuevas: <strong>ciérralo y vuelve a abrirlo</strong>.";
+  }
+  banner.querySelector(".js-restart").hidden = state.full || !state.can_restart;
+}
+
 // --- Tema claro / oscuro --------------------------------------------------
 
 document.getElementById("theme-toggle")?.addEventListener("click", () => {
@@ -402,6 +456,7 @@ async function refreshStatus() {
     });
     updateHost(data.host);
     showNotices(data.notices);
+    showUpdateBanner(data.version);
   } catch (error) {
     // Un fallo puntual no molesta: el siguiente intento lo corrige.
   } finally {
@@ -668,7 +723,11 @@ if (document.querySelector("tr[data-key]")) {
     document.getElementById("delete-cancel").focus();
     try {
       const response = await fetch(button.dataset.delete, { headers: { Accept: "application/json" } });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
+      if (response.status === 404 && data.detail === "Not Found") {
+        throw new Error("Hangar se ha actualizado pero sigue con la versión anterior: "
+          + "pulsa «Reiniciar Hangar» arriba (o ciérralo y vuelve a abrirlo) y prueba otra vez.");
+      }
       if (!response.ok) throw new Error(data.detail || "No se pudo leer la máquina.");
       expected = data.name;
       blocked = data.needs_stop;
@@ -762,6 +821,7 @@ if (document.querySelector("tr[data-key]")) {
     if (data.status === "done") {
       if (data.url) document.getElementById("job-link").href = data.url;
       document.getElementById("job-done").hidden = false;
+      if (data.after === "restart") restartHangar(data.url);
     } else {
       document.getElementById("job-error-text").textContent = data.error || "La tarea falló.";
       document.getElementById("job-error").hidden = false;

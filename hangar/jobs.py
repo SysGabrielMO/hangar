@@ -31,6 +31,7 @@ class Job:
     error: str = ""
     started: str = field(default_factory=lambda: datetime.now().strftime("%H:%M:%S"))
     finished_at: float = 0.0      # time.time() al terminar; 0 mientras sigue en curso
+    after: str = ""               # "restart": al terminar bien, la página reinicia Hangar
 
     def log(self, text: str) -> None:
         for line in text.rstrip().splitlines():

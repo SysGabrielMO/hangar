@@ -471,8 +471,25 @@ def update(log) -> str:
         log("Ya estaba en la última versión.")
     else:
         log(f"Actualizado a {after['short']} · {after['subject']}")
-        log("Cierra Hangar y vuelve a abrirlo para usar la versión nueva.")
+        from . import version
+        version._cache = (0.0, {})                      # mirarlo ahora, sin caché
+        state = version.state()
+        if state["full"]:
+            log("Esta versión trae librerías nuevas o cambia el lanzador: cierra Hangar y "
+                "vuelve a abrirlo para terminar.")
+        elif state["can_restart"]:
+            log("Reiniciando Hangar para cargar la versión nueva…")
+            if job := _current_job():
+                job.after = "restart"
+        else:
+            log("Modo desarrollo: Hangar se recarga solo.")
     return ""
+
+
+def _current_job():
+    """La tarea de actualizar que está en marcha (para marcarle el reinicio)."""
+    return next((j for j in reversed(list(jobs.JOBS.values()))
+                 if j.title == "Actualizar Hangar" and j.status == "running"), None)
 
 
 @router.post("/status/update")

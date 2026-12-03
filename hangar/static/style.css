@@ -547,6 +547,11 @@ pre.log { max-height: 58vh; white-space: pre-wrap; overflow-wrap: anywhere; back
 .restore-form { display: contents; }
 .restore-form label.btn { font-weight: 600; }
 .warn-text { color: var(--warn); }
+.update-banner { align-items: center; }
+.restart-overlay { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; background: rgba(17, 20, 22, .6); }
+.restart-overlay > div { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 26px 32px; border-radius: var(--radius); background: var(--sign-ink); color: #e7e9eb; border: 1px solid var(--signal); box-shadow: var(--shadow-lg); text-align: center; }
+.restart-overlay strong { font-family: var(--font-sign); font-size: 21px; color: var(--signal); }
+.restart-overlay span:last-child { color: #b9c0c7; font-size: 14px; }
 /* Guía para activar OpenStack: es una secuencia, por eso va numerada */
 .setup-guide { margin-top: 16px; padding-top: 14px; border-top: 2px solid var(--sign-ink); }
 .setup-guide h3 { margin: 0 0 4px; font-size: 18px; }

@@ -29,6 +29,8 @@ templates.env.globals["modules"] = db.MODULES
 # Posición de cada módulo (1…n): decide su color en la interfaz
 templates.env.globals["module_index"] = {key: i for i, key in enumerate(db.MODULES, 1)}
 templates.env.filters["human"] = human_bytes
+from . import version  # noqa: E402
+templates.env.globals["hangar_version"] = lambda: version.state()
 NO_MODULE = "_none"              # valor de ?module= para «Sin módulo»
 templates.env.globals["no_module"] = NO_MODULE
 
