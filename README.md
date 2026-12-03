@@ -220,6 +220,7 @@ hangar/
     openstack_driver.py  openstacksdk (clouds.yaml): instancias de la nube
   templates/           páginas HTML (Jinja2)
   static/              style.css, app.js, consolas.css y consolas.js
+  static/fonts/        Barlow y Barlow Semi Condensed (licencia OFL, en OFL.txt)
 tests/                 suite de pytest (API, drivers, modo clase, métricas)
 scripts/               ayudante LXC, acceso directo del menú y env.sh (prepara .venv)
 hangar-app             abre la aplicación de escritorio
