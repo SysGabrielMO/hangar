@@ -411,7 +411,7 @@ body.selecting .machines tbody .c-sel input { opacity: 1; }
 .machines th.c-use { width: 150px; }
 .machines th.c-ip { width: 190px; }
 .machines th.c-mod { width: 136px; }
-.machines th.c-act { width: 96px; }
+.machines th.c-act { width: 128px; }
 /* Consumo en vivo de cada fila: dos barritas (CPU y RAM) */
 .use { display: grid; grid-template-columns: 28px 1fr 54px; align-items: center; gap: 6px; font-size: 11.5px; line-height: 16px; color: var(--muted); }
 .use .meter { height: 5px; }
@@ -439,6 +439,14 @@ body.selecting .machines tbody .c-sel input { opacity: 1; }
 .machines tr.busy .power { cursor: progress; }
 .btn.power { color: var(--muted); }
 .btn.power[data-power="start"]:hover { color: var(--ok); border-color: var(--ok); background: var(--ok-bg); }
+.btn.delete-row { color: var(--muted); }
+.btn.delete-row:hover { color: #fff; border-color: var(--danger); background: var(--danger); }
+.delete-modal { width: min(520px, calc(100vw - 32px)); }
+.delete-modal .modal-body { display: flex; flex-direction: column; gap: 12px; }
+.delete-modal .modal-body h3 { margin-bottom: 0; }
+.delete-modal .alert { margin-bottom: 0; }
+.delete-modal .plan ul { font-size: 14px; }
+.delete-options { display: flex; flex-direction: column; gap: 6px; }
 .btn.power[data-power="stop"]:hover { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
 .module-pick select { width: 100%; min-height: 28px; padding: 2px 6px; font-size: 12.5px; }
 

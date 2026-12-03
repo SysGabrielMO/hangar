@@ -775,6 +775,26 @@ def api_state(kind: str, machine_id: str):
             "ips": machine.ips if machine else [], "notices": pop_notices()}
 
 
+@app.get("/api/delete-plan/{kind}/{machine_id}")
+def api_delete_plan(kind: str, machine_id: str):
+    """Qué se borraría (para el diálogo de borrar de la portada): lo mismo que
+    enseña Ajustes → Borrar en la ficha."""
+    driver = driver_or_404(kind)
+    try:
+        machine = driver.get(machine_id)
+        plan = driver.delete_plan(machine_id)
+    except DriverError as e:
+        return JSONResponse({"detail": str(e)}, status_code=502)
+    return {
+        "name": machine.name, "state": machine.state, "label": driver.label,
+        "needs_stop": driver.delete_needs_stop and machine.state != "stopped",
+        "delete": plan.delete, "keep": plan.keep,
+        "options": [{"key": f.key, "label": f.label, "checked": bool(f.value)}
+                    for f in plan.options if f.type == "checkbox"],
+        "action": f"/m/{kind}/{quote(machine_id, safe='')}/delete",
+    }
+
+
 @app.get("/api/host")
 def api_host():
     """Memoria, carga y disco del host: lo refresca la barra lateral."""

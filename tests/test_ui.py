@@ -1,6 +1,7 @@
 """Rutas y utilidades de la interfaz: pestaña Ajustes, tareas, host y redes."""
 import ipaddress
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -604,3 +605,32 @@ def test_kvm_delete_frees_dhcp_reservations():
 
     assert KvmDriver._drop_reservations(Conn(), {"52:54:00:aa:bb:01"}) == ["10.0.0.5 en default"]
     assert len(updates) == 1 and "10.0.0.5" in updates[0]
+
+
+# --- Borrar desde la portada ---------------------------------------------------------
+
+def test_delete_plan_api_for_the_home_page(client, fake):
+    fake.delete_plan = lambda machine_id: DeletePlan(
+        delete=["La máquina"], keep=["La ISO"],
+        options=[Field("delete_disks", "Borrar también los discos", "1", "checkbox")])
+    data = client.get("/api/delete-plan/fake/vm-1").json()
+    assert data["name"] == "srv-prueba" and data["needs_stop"] is False     # está apagada
+    assert data["action"] == "/m/fake/vm-1/delete"
+    assert data["options"] == [{"key": "delete_disks", "label": "Borrar también los discos", "checked": True}]
+
+
+def test_delete_plan_api_says_when_it_must_be_stopped_first(client, fake, monkeypatch):
+    original = fake.get
+    monkeypatch.setattr(fake, "get", lambda mid: replace(original(mid), state="running"), raising=False)
+    assert client.get("/api/delete-plan/fake/vm-1").json()["needs_stop"] is True
+    assert client.get("/api/delete-plan/fake/nope").status_code == 502
+
+
+def test_every_row_has_a_delete_button(client, monkeypatch):
+    machines = [Machine("kvm", "a", "uno", "stopped"), Machine("lxc", "b", "dos", "running")]
+    monkeypatch.setattr(main, "list_all", lambda: (machines, {}))
+    monkeypatch.setattr(db, "all_meta", lambda: {})
+    page = client.get("/").text
+    assert page.count('class="btn small icon-only delete-row"') == 2
+    assert 'data-delete="/api/delete-plan/lxc/b"' in page
+    assert 'id="delete-dialog"' in page

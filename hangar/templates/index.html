@@ -22,6 +22,8 @@
 <button class="btn small icon-only power" type="button" data-power="{{ 'stop' if running else 'start' }}"
         data-kind="{{ m.kind }}" data-id="{{ m.id }}" data-name="{{ m.name }}"
         title="{{ label }}" aria-label="{{ label }} {{ m.name }}">{{ icon("stop" if running else "play") }}</button>
+<button class="btn small icon-only delete-row" type="button" data-delete="/api/delete-plan/{{ m.kind }}/{{ m.id | urlencode }}"
+        title="Borrar" aria-label="Borrar {{ m.name }}">{{ icon("trash") }}</button>
 {%- endmacro %}
 {% set state_es = {"running": "Encendida", "stopped": "Apagada", "paused": "Pausada"} %}
 {% block content %}
@@ -224,4 +226,31 @@
   </select>
   <button class="btn small ghost icon-only" type="button" id="bulk-clear" title="Quitar la selección" aria-label="Quitar la selección">{{ icon("x") }}</button>
 </div>
+
+{# Borrar desde la portada: el mismo plan y la misma confirmación que en Ajustes de la ficha #}
+<dialog class="modal delete-modal" id="delete-dialog" aria-labelledby="delete-title">
+  <form method="post" id="delete-form">
+    <div class="modal-body">
+      <h3 id="delete-title">Borrar <span class="js-name"></span></h3>
+      <p class="muted js-loading">Mirando qué se borraría…</p>
+      <div class="alert error js-error" hidden>{{ icon("alert") }}<span></span></div>
+      <div class="js-plan" hidden>
+        <div class="alert warn js-needs-stop" hidden>{{ icon("alert") }}<span>Está encendida: apágala antes de borrarla.</span></div>
+        <div class="plan">
+          <div><strong>Se borrará</strong><ul class="js-delete"></ul></div>
+          <div class="js-keep-box"><strong>Se conserva</strong><ul class="js-keep"></ul></div>
+        </div>
+        <div class="js-options delete-options"></div>
+        <div class="field">
+          <label for="delete-confirm">Escribe <code class="js-name"></code> para confirmar</label>
+          <input id="delete-confirm" name="confirm_name" autocomplete="off" required>
+        </div>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" type="button" value="cancel" id="delete-cancel">Cancelar</button>
+      <button class="btn danger-solid" id="delete-submit" disabled>{{ icon("trash") }} Borrar para siempre</button>
+    </div>
+  </form>
+</dialog>
 {% endblock %}

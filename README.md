@@ -146,6 +146,8 @@ memoria libre, «Preparar clase» lo advierte antes de lanzar la tarea (se
 puede forzar desde el diálogo de confirmación).
 
 Los botones ▶/■ de cada fila arrancan o paran esa máquina sin abrir la ficha.
+La papelera la borra: enseña lo mismo que Ajustes → Borrar (qué se borra, qué se
+conserva y las opciones) y pide escribir el nombre para confirmar.
 El estado, las IPs y las cifras del host se refrescan solos cada 6 segundos.
 
 **Acciones en lote**: marca varias máquinas con la casilla de la izquierda (la

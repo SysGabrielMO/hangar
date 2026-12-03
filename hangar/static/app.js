@@ -313,7 +313,10 @@ function powerButtons(m) {
   return `${consoleLink}<button class="btn small icon-only power" type="button"
     data-power="${running ? "stop" : "start"}" data-kind="${escapeHtml(m.kind)}"
     data-id="${escapeHtml(m.id)}" data-name="${name}" title="${label}"
-    aria-label="${label} ${name}">${icon(running ? "stop" : "play")}</button>`;
+    aria-label="${label} ${name}">${icon(running ? "stop" : "play")}</button><button
+    class="btn small icon-only delete-row" type="button"
+    data-delete="/api/delete-plan/${encodeURIComponent(m.kind)}/${encodeURIComponent(m.id)}"
+    title="Borrar" aria-label="Borrar ${name}">${icon("trash")}</button>`;
 }
 
 let statusBusy = false;
@@ -622,6 +625,91 @@ if (document.querySelector("tr[data-key]")) {
     send("module", value === "-" ? "" : value);
   });
   sync();                          // el navegador puede recordar casillas al volver atrás
+})();
+
+// Portada: borrar una máquina sin entrar en su ficha. Enseña el mismo plan
+// (qué se borra, qué se conserva, opciones) y pide escribir el nombre.
+(() => {
+  const dialog = document.getElementById("delete-dialog");
+  if (!dialog || typeof dialog.showModal !== "function") return;
+  const form = document.getElementById("delete-form");
+  const submit = document.getElementById("delete-submit");
+  const confirmInput = document.getElementById("delete-confirm");
+  const q = (selector) => dialog.querySelector(selector);
+  let expected = null;
+  let blocked = false;
+
+  const sync = () => {
+    submit.disabled = blocked || expected === null || confirmInput.value.trim() !== expected;
+  };
+  const list = (ul, items) => {
+    ul.replaceChildren(...items.map((text) => {
+      const li = document.createElement("li");
+      li.textContent = text;
+      return li;
+    }));
+  };
+
+  document.addEventListener("click", async (event) => {
+    const button = event.target.closest("button[data-delete]");
+    if (!button) return;
+    event.preventDefault();
+    const name = button.closest("tr")?.querySelector(".m-name a")?.textContent || "";
+    expected = null;
+    blocked = false;
+    form.reset();
+    form.removeAttribute("data-sent");
+    dialog.querySelectorAll(".js-name").forEach((el) => { el.textContent = name; });
+    q(".js-loading").hidden = false;
+    q(".js-plan").hidden = true;
+    q(".js-error").hidden = true;
+    sync();
+    dialog.showModal();
+    document.getElementById("delete-cancel").focus();
+    try {
+      const response = await fetch(button.dataset.delete, { headers: { Accept: "application/json" } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "No se pudo leer la máquina.");
+      expected = data.name;
+      blocked = data.needs_stop;
+      form.action = data.action;
+      dialog.querySelectorAll(".js-name").forEach((el) => { el.textContent = data.name; });
+      list(q(".js-delete"), data.delete);
+      list(q(".js-keep"), data.keep);
+      q(".js-keep-box").hidden = !data.keep.length;
+      q(".js-needs-stop").hidden = !data.needs_stop;
+      q(".js-options").replaceChildren(...data.options.map((option) => {
+        const label = document.createElement("label");
+        label.className = "checkbox";
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.name = option.key;
+        input.value = "1";
+        input.checked = option.checked;
+        label.append(input, ` ${option.label}`);
+        return label;
+      }));
+      q(".js-loading").hidden = true;
+      q(".js-plan").hidden = false;
+      confirmInput.disabled = blocked;
+      if (!blocked) confirmInput.focus();
+    } catch (error) {
+      q(".js-loading").hidden = true;
+      const box = q(".js-error");
+      box.querySelector("span").textContent = error.message || "No se pudo leer la máquina.";
+      box.hidden = false;
+    }
+    sync();
+  });
+
+  confirmInput.addEventListener("input", sync);
+  document.getElementById("delete-cancel").addEventListener("click", () => dialog.close("cancel"));
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) dialog.close("cancel");          // clic fuera
+  });
+  form.addEventListener("submit", (event) => {
+    if (submit.disabled) event.preventDefault();
+  });
 })();
 
 // Grupos de la portada plegables; se recuerda cuáles están cerrados
