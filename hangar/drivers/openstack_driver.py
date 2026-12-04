@@ -54,6 +54,12 @@ USUARIOS_IMAGEN = {"debian": "debian", "ubuntu": "ubuntu", "rocky": "rocky",
                    "fedora": "fedora", "cirros": "cirros", "alma": "almalinux"}
 
 
+def image_source(image) -> str | None:
+    """Instancia de la que se hizo una imagen (snapshot). Según la nube viene como
+    campo propio de la imagen o entre sus propiedades."""
+    return getattr(image, "instance_uuid", None) or (image.properties or {}).get("instance_uuid")
+
+
 def available() -> bool:
     """¿Hay openstacksdk y una nube configurada? Si no, Hangar no enseña OpenStack."""
     if os.environ.get("HANGAR_OPENSTACK", "1") == "0":
@@ -199,7 +205,7 @@ class OpenStackDriver(Driver):
     def _snapshot_images(self, machine_id: str) -> list:
         c = self._c()
         return [i for i in self._call(lambda: list(c.image.images()))
-                if (i.properties or {}).get("instance_uuid") == machine_id]
+                if image_source(i) == machine_id]
 
     def snapshots(self, machine_id: str) -> list[Snapshot]:
         images = sorted(self._snapshot_images(machine_id), key=lambda i: i.created_at or "")

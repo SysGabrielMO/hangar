@@ -60,7 +60,7 @@
         <path d="M{{ box.x - 5 }} {{ box.y - 5 }}l4 4M{{ box.x + 9 }} {{ box.y - 5 }}l-4 4M{{ box.x - 5 }} {{ box.y + 9 }}l4 -4M{{ box.x + 9 }} {{ box.y + 9 }}l-4 -4" class="topo-glyph-line"/>
         {% endif %}
         <circle cx="{{ box.x + topo.box_w - 10 }}" cy="{{ box.y + 10 }}" r="4" class="topo-state {{ box.state }}"/>
-        <text class="topo-name" x="{{ box.x + topo.box_w / 2 + 5 }}" y="{{ box.y + 21 }}" text-anchor="middle">{{ box.name | truncate(14, true, "…") }}</text>
+        <text class="topo-name" x="{{ box.x + topo.box_w / 2 + 5 }}" y="{{ box.y + 21 }}" text-anchor="middle">{{ box.name | truncate(14, true, "…", 0) }}</text>
         <text class="topo-kind" x="{{ box.x + topo.box_w / 2 }}" y="{{ box.y + topo.box_h - 5 }}" text-anchor="middle">{{ "Instancia" if is_vm else "Router" }}</text>
       </g>
       {% if is_vm %}</a>{% endif %}

@@ -18,6 +18,7 @@ from fastapi.responses import RedirectResponse
 
 from .common import templates
 from .drivers import DRIVERS, DriverError
+from .drivers.openstack_driver import image_source
 
 router = APIRouter(prefix="/openstack")
 
@@ -626,7 +627,7 @@ def images(request: Request, msg: str = "", error: str = ""):
         rows = []
         for i in _call(d, lambda: list(c.image.images())):
             props = i.properties or {}
-            source = props.get("instance_uuid") or getattr(i, "instance_uuid", None)
+            source = image_source(i)
             rows.append({"id": i.id, "name": i.name or i.id[:8], "status": i.status,
                          "size": i.size or 0, "visibility": i.visibility, "min_disk": i.min_disk,
                          "created": (i.created_at or "").replace("T", " ")[:16],

@@ -271,7 +271,7 @@ def snap_driver(monkeypatch):
     driver = OpenStackDriver()
     cloud = make_cloud()
     snap = NS(id="i9", name="antes", status="active", size=2**30, created_at="2026-12-01T10:00:00Z",
-              properties={"instance_uuid": SRV, "description": "limpia"}, owner="p1")
+              instance_uuid=SRV, properties={"description": "limpia"}, owner="p1")   # como en esta nube
     other = NS(id="i8", name="de-otra", status="active", size=1, created_at="2026-12-01T09:00:00Z",
                properties={"instance_uuid": "otra"}, owner="p1")
     cloud.image._data["images"] = [snap, other]
