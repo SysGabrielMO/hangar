@@ -573,6 +573,29 @@ pre.log { max-height: 58vh; white-space: pre-wrap; overflow-wrap: anywhere; back
 .kind-tab.setup { border-style: dashed; background: transparent; }
 .kind-tab.setup strong { display: flex; align-items: center; gap: 6px; }
 
+/* --- Topología de OpenStack ------------------------------------------------ */
+.topo-card { padding: 12px; }
+.topo-scroll { overflow-x: auto; }
+.topo { display: block; font-family: var(--font); max-width: 100%; min-width: 860px; height: auto; }
+.topo-net-name { fill: #fff; font-family: var(--font-sign); font-weight: 700; font-size: 13px; paint-order: stroke; stroke: rgba(0, 0, 0, .25); stroke-width: 2px; }
+.topo-cidr { fill: var(--text); font-family: var(--font-mono); font-size: 12px; }
+.topo-ip { fill: var(--muted); font-family: var(--font-mono); font-size: 11px; }
+.topo-body { fill: var(--surface); }
+.topo-foot { fill: var(--sign-ink); }
+.topo-frame { fill: none; stroke: var(--sign-ink); stroke-width: 2.5; }
+.topo-badge { fill: var(--surface); stroke: var(--sign-ink); stroke-width: 2.5; }
+.topo-glyph { fill: none; stroke: var(--text); stroke-width: 1.6; }
+.topo-glyph-line { fill: none; stroke: var(--text); stroke-width: 1.6; stroke-linecap: round; }
+.topo-name { fill: var(--text); font-size: 13.5px; font-weight: 600; }
+.topo-kind { fill: #e7e9eb; font-family: var(--font-sign); font-size: 12.5px; font-weight: 600; }
+.topo-state { fill: var(--stopped); }
+.topo-state.running { fill: var(--running); }
+.topo-state.paused { fill: var(--paused); }
+.topo-link:hover .topo-frame, .topo-link:focus-visible .topo-frame { stroke: var(--accent); stroke-width: 3; }
+.topo-link:hover .topo-badge { stroke: var(--accent); }
+:root[data-theme="dark"] .topo-frame, :root[data-theme="dark"] .topo-badge { stroke: #6b747d; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .topo-frame, :root:not([data-theme="light"]) .topo-badge { stroke: #6b747d; } }
+
 /* --- Redes ---------------------------------------------------------------- */
 /* Redes: una tarjeta por red, con sus máquinas dentro */
 .net-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr)); gap: 16px; align-items: start; }

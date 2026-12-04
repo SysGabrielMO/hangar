@@ -387,6 +387,10 @@ ninguno, Hangar funciona igual y simplemente no enseña OpenStack
   cloud-init crea otro, cámbialo en el Resumen de la instancia (*Usuario SSH*).
   Cada instancia tiene su propio `known_hosts`, porque OpenStack reutiliza las
   IPs flotantes. Sin IP flotante queda la **Consola web** (noVNC).
+- **Topología de red** (en la barra lateral): el mismo dibujo que «Red →
+  Topología de red» de Horizon, con cada red como una barra de color, los
+  routers y las instancias con la IP que tienen en cada red. Pulsa una
+  instancia para abrir su ficha.
 - **Cuota**: la portada enseña cuántas instancias, vCPU y RAM llevas usadas de
   tu proyecto, y el formulario de alta lo recuerda antes de crear.
 - **Renombrar** desde Ajustes. El flavor se cambia desde Horizon.

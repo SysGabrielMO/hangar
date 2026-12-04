@@ -27,6 +27,9 @@
       </a>
       <a href="/consoles" class="nav-item">{{ icon("terminal") }} Consolas</a>
       <a href="/networks" class="nav-item {{ 'active' if path.startswith('/networks') }}">{{ icon("network") }} Redes</a>
+      {% if "openstack" in drivers %}
+      <a href="/openstack/topology" class="nav-item {{ 'active' if path.startswith('/openstack/topology') }}">{{ icon("layers") }} Topología</a>
+      {% endif %}
       <a href="/status" class="nav-item {{ 'active' if path.startswith('/status') }}">{{ icon("activity") }} Estado</a>
     </nav>
 

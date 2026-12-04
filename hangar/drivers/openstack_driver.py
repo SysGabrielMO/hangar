@@ -32,6 +32,7 @@ LIST_TTL = 8                # la lista se pide a la nube como mucho cada 8 s
 CATALOG_TTL = 300           # imágenes, flavors, redes… cambian poco
 BUILD_TIMEOUT = 15 * 60
 DELETE_TIMEOUT = 5 * 60
+TOPOLOGY_TTL = 15           # la topología se vuelve a pedir como mucho cada 15 s
 QUOTA_TTL = 60              # la cuota del proyecto se vuelve a pedir como mucho cada minuto
 SERVER_TTL = 3              # una instancia leída se reutiliza 3 s (la ficha la pide varias veces)
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -130,6 +131,7 @@ class OpenStackDriver(Driver):
 
     def _forget(self) -> None:
         self._quota = (0.0, self._quota[1])        # se vuelve a pedir, pero se sigue enseñando
+        self._catalog.pop("topology", None)
         with self._list_lock:
             self._list_cache = (0.0, [])
             self._list_error = (0.0, "")
@@ -185,6 +187,54 @@ class OpenStackDriver(Driver):
         except DriverError:
             value = None
         self._quota = (time.monotonic(), value)
+        return value
+
+    # --- Topología de red (como «Red → Topología de red» de Horizon) ------------
+
+    def topology(self) -> dict:
+        """Redes del proyecto (y la externa), routers e instancias, con qué IP
+        cuelga cada uno de cada red. Guardada unos segundos."""
+        hit = self._catalog.get("topology")
+        if hit and time.monotonic() - hit[0] < TOPOLOGY_TTL:
+            return hit[1]
+        c = self._c()
+        nets = self._call(lambda: list(c.network.networks()))
+        subnets = {s.id: s for s in self._call(lambda: list(c.network.subnets()))}
+        routers = self._call(lambda: list(c.network.routers()))
+        ports = self._call(lambda: list(c.network.ports()))
+        servers = {s.id: s for s in self._servers()}
+
+        def cidrs(net):
+            return [subnets[i].cidr for i in net.subnet_ids or [] if i in subnets]
+
+        devices = []
+        for r in sorted(routers, key=lambda r: r.name or r.id):
+            links = []
+            gw = r.external_gateway_info or {}
+            if gw.get("network_id"):
+                ips = [f["ip_address"] for f in gw.get("external_fixed_ips") or []]
+                links.append((gw["network_id"], ips[0] if ips else ""))
+            links += [(p.network_id, (p.fixed_ips or [{}])[0].get("ip_address", ""))
+                      for p in ports if p.device_id == r.id
+                      and (p.device_owner or "").startswith("network:router_interface")]
+            devices.append({"kind": "router", "id": r.id, "name": r.name or r.id[:8],
+                            "state": "running" if r.status == "ACTIVE" else "stopped",
+                            "links": links})
+        for sid, s in sorted(servers.items(), key=lambda item: item[1].name):
+            links = [(p.network_id, (p.fixed_ips or [{}])[0].get("ip_address", ""))
+                     for p in ports if p.device_id == sid
+                     and (p.device_owner or "").startswith("compute:")]
+            devices.append({"kind": "instance", "id": sid, "name": s.name,
+                            "state": STATES.get(s.status, "unknown"), "links": links})
+
+        used = {net_id for d in devices for net_id, _ in d["links"]}
+        mine = [n for n in nets if not n.is_router_external or n.id in used]
+        value = {
+            "networks": [{"id": n.id, "name": n.name, "cidrs": cidrs(n),
+                          "external": bool(n.is_router_external)} for n in mine],
+            "devices": devices,
+        }
+        self._catalog["topology"] = (time.monotonic(), value)
         return value
 
     # --- Lista y ficha -------------------------------------------------------

@@ -401,3 +401,56 @@ def test_ssh_user_route_validates_and_saves(client, with_cloud, monkeypatch):
     ok = client.post(f"/m/openstack/{UUID}/ssh-user", data={"user": "gabriel"}, follow_redirects=False)
     assert "msg=" in ok.headers["location"]
     assert saved == [("openstack", UUID, "ssh_user", "gabriel")]
+
+
+# --- Topología de red ----------------------------------------------------------------
+
+def topo_cloud(fake):
+    net = lambda i, name, ext=False, subs=(): NS(id=i, name=name, is_router_external=ext, subnet_ids=list(subs))
+    fake.network.networks = lambda: [net("lan", "Red de prueba", subs=["s1"]), net("ext", "ext-net", True, ["s0"]),
+                                     net("dmz", "Red_DMZ", subs=["s2"]), net("otra-ext", "otra-ext", True)]
+    fake.network.subnets = lambda: [NS(id="s0", cidr="172.22.0.0/16"), NS(id="s1", cidr="10.0.0.0/24"),
+                                    NS(id="s2", cidr="192.168.0.0/24")]
+    fake.network.routers = lambda: [NS(id="r1", name="Router", status="ACTIVE", external_gateway_info={
+        "network_id": "ext", "external_fixed_ips": [{"ip_address": "172.22.201.26"}]})]
+    port = lambda owner, dev, netw, ip: NS(device_owner=owner, device_id=dev, network_id=netw,
+                                           fixed_ips=[{"ip_address": ip}])
+    fake.network.ports = lambda: [port("network:router_interface", "r1", "lan", "10.0.0.1"),
+                                  port("compute:nova", UUID, "lan", "10.0.0.5"),
+                                  port("compute:nova", UUID, "dmz", "192.168.0.1"),
+                                  port("network:distributed", "ovnmeta", "lan", "10.0.0.2")]
+
+
+def test_topology_reads_networks_routers_and_instances(cloud):
+    driver, fake = cloud
+    topo_cloud(fake)
+    t = driver.topology()
+    assert [n["name"] for n in t["networks"]] == ["Red de prueba", "ext-net", "Red_DMZ"]   # sin la externa que nadie usa
+    router, vm = t["devices"]
+    assert router["links"] == [("ext", "172.22.201.26"), ("lan", "10.0.0.1")]
+    assert vm["name"] == "web" and vm["links"] == [("lan", "10.0.0.5"), ("dmz", "192.168.0.1")]
+
+
+def test_topology_layout_like_horizon(cloud):
+    from hangar import topology
+    driver, fake = cloud
+    topo_cloud(fake)
+    layout = topology.layout(driver.topology())
+    assert [b["name"] for b in layout["bars"]] == ["ext-net", "Red de prueba", "Red_DMZ"]  # la externa primero
+    router, vm = layout["boxes"]
+    assert router["x"] < vm["x"]                     # cada caja junto a su primera red
+    assert {line["ip"] for line in vm["lines"]} == {"10.0.0.5", "192.168.0.1"}
+    assert layout["bars"][0]["color"] != layout["bars"][1]["color"]
+
+
+def test_topology_page(client, with_cloud):
+    driver, fake = with_cloud
+    topo_cloud(fake)
+    page = client.get("/openstack/topology").text
+    assert "Topología de red" in page and "<svg" in page
+    assert f'href="/m/openstack/{UUID}"' in page and "172.22.201.26" in page
+
+
+def test_topology_without_openstack_goes_to_the_guide(client):
+    response = client.get("/openstack/topology", follow_redirects=False)
+    assert response.headers["location"] == "/status#openstack"

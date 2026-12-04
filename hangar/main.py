@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import console, db, health, jobs, metrics, modules, networks, version
+from . import console, db, health, jobs, metrics, modules, networks, topology, version
 from .common import (ACCESS_TOKEN, BASE, NO_MODULE, SETTINGS_SECTIONS, TOKEN_COOKIE, back,
                      driver_or_404, find_machine, host_allowed, host_stats, invalidate_list,
                      list_all, machine_name, pop_notices, push_notice, safe_next, same_origin,
@@ -794,6 +794,22 @@ def api_delete_plan(kind: str, machine_id: str):
                     for f in plan.options if f.type == "checkbox"],
         "action": f"/m/{kind}/{quote(machine_id, safe='')}/delete",
     }
+
+
+@app.get("/openstack/topology")
+def openstack_topology(request: Request, refresh: bool = False):
+    """Topología de red del proyecto de OpenStack, como la de Horizon."""
+    driver = DRIVERS.get("openstack")
+    if driver is None:
+        return RedirectResponse("/status#openstack", status_code=303)
+    if refresh:
+        driver._catalog.pop("topology", None)
+    topo, error = None, ""
+    try:
+        topo = topology.layout(driver.topology())
+    except DriverError as e:
+        error = str(e)
+    return templates.TemplateResponse(request, "topology.html", {"topo": topo, "error": error})
 
 
 @app.get("/api/version-state")

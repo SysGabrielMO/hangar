@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Topología de OpenStack · Hangar{% endblock %}
+{% block content %}
+<nav class="crumbs" aria-label="Estás en"><a href="/?kind=openstack">OpenStack</a>{{ icon("chevron-right") }}<span>Topología de red</span></nav>
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Topología de red</h1>
+    <p class="page-sub">Las redes de tu proyecto de OpenStack y qué cuelga de cada una, como en Horizon.
+      Pulsa una instancia para abrir su ficha.</p>
+  </div>
+  <a class="btn" href="/openstack/topology?refresh=1">{{ icon("restart") }} Actualizar</a>
+</div>
+
+{% if error %}<div class="alert error">{{ icon("alert") }}<span>{{ error }}</span></div>{% endif %}
+
+{% if topo %}
+{% if not topo.bars %}
+<div class="card"><div class="empty-state">{{ icon("network") }}
+  <p><strong>Tu proyecto no tiene redes</strong>Créalas en Horizon y aparecerán aquí.</p></div></div>
+{% else %}
+<div class="card topo-card">
+  <div class="topo-scroll">
+    <svg class="topo" viewBox="0 0 {{ topo.width }} {{ topo.height }}" width="{{ topo.width }}" height="{{ topo.height }}"
+         role="img" aria-label="Topología de red del proyecto">
+      {# Líneas primero: quedan por debajo de las cajas #}
+      {% for box in topo.boxes %}
+      {% for line in box.lines %}
+      <line x1="{{ line.x1 }}" x2="{{ line.x2 }}" y1="{{ line.y }}" y2="{{ line.y }}" stroke="{{ line.color }}" stroke-width="5"/>
+      {% endfor %}
+      {% endfor %}
+
+      {% for bar in topo.bars %}
+      <g class="topo-net">
+        <title>{{ bar.name }}{% if bar.cidrs %} · {{ bar.cidrs | join(", ") }}{% endif %}{% if bar.external %} · red externa{% endif %}</title>
+        <rect x="{{ bar.x }}" y="{{ bar.y1 }}" width="{{ topo.bar_w }}" height="{{ bar.y2 - bar.y1 }}" rx="8" fill="{{ bar.color }}"/>
+        <text class="topo-net-name" transform="translate({{ bar.x + topo.bar_w / 2 }} {{ bar.mid }}) rotate(90)"
+              text-anchor="middle" dominant-baseline="central">{{ bar.name }}</text>
+        <text class="topo-cidr" transform="translate({{ bar.x + topo.bar_w + 13 }} {{ bar.y2 - 6 }}) rotate(90)"
+              text-anchor="end">{{ bar.cidrs | join("  ") }}{% if bar.external %}  🌐{% endif %}</text>
+      </g>
+      {% endfor %}
+
+      {% for box in topo.boxes %}
+      {% for line in box.lines %}
+      {% if line.ip %}<text class="topo-ip" x="{{ line.label_x }}" y="{{ line.y - 6 }}" text-anchor="{{ line.anchor }}">{{ line.ip }}</text>{% endif %}
+      {% endfor %}
+      {% set is_vm = box.kind == "instance" %}
+      {% if is_vm %}<a href="/m/openstack/{{ box.id | urlencode }}" class="topo-link">{% endif %}
+      <g class="topo-box {{ box.kind }}">
+        <title>{{ "Instancia" if is_vm else "Router" }} {{ box.name }}</title>
+        <rect x="{{ box.x }}" y="{{ box.y }}" width="{{ topo.box_w }}" height="{{ topo.box_h }}" rx="6" class="topo-body"/>
+        <rect x="{{ box.x }}" y="{{ box.y + topo.box_h - 19 }}" width="{{ topo.box_w }}" height="19" class="topo-foot"/>
+        <rect x="{{ box.x }}" y="{{ box.y }}" width="{{ topo.box_w }}" height="{{ topo.box_h }}" rx="6" class="topo-frame"/>
+        <circle cx="{{ box.x + 2 }}" cy="{{ box.y + 2 }}" r="12" class="topo-badge"/>
+        {% if is_vm %}
+        <rect x="{{ box.x - 4 }}" y="{{ box.y - 5 }}" width="12" height="14" rx="2" class="topo-glyph"/>
+        <line x1="{{ box.x - 2 }}" x2="{{ box.x + 6 }}" y1="{{ box.y - 1 }}" y2="{{ box.y - 1 }}" class="topo-glyph-line"/>
+        <line x1="{{ box.x - 2 }}" x2="{{ box.x + 6 }}" y1="{{ box.y + 3 }}" y2="{{ box.y + 3 }}" class="topo-glyph-line"/>
+        {% else %}
+        <path d="M{{ box.x - 5 }} {{ box.y - 5 }}l4 4M{{ box.x + 9 }} {{ box.y - 5 }}l-4 4M{{ box.x - 5 }} {{ box.y + 9 }}l4 -4M{{ box.x + 9 }} {{ box.y + 9 }}l-4 -4" class="topo-glyph-line"/>
+        {% endif %}
+        <circle cx="{{ box.x + topo.box_w - 10 }}" cy="{{ box.y + 10 }}" r="4" class="topo-state {{ box.state }}"/>
+        <text class="topo-name" x="{{ box.x + topo.box_w / 2 + 5 }}" y="{{ box.y + 21 }}" text-anchor="middle">{{ box.name | truncate(14, true, "…") }}</text>
+        <text class="topo-kind" x="{{ box.x + topo.box_w / 2 }}" y="{{ box.y + topo.box_h - 5 }}" text-anchor="middle">{{ "Instancia" if is_vm else "Router" }}</text>
+      </g>
+      {% if is_vm %}</a>{% endif %}
+      {% endfor %}
+    </svg>
+  </div>
+</div>
+{% if topo.loose %}
+<p class="muted small">Sin ninguna red: {{ topo.loose | map(attribute="name") | join(", ") }}.</p>
+{% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}
