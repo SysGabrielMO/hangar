@@ -573,6 +573,47 @@ pre.log { max-height: 58vh; white-space: pre-wrap; overflow-wrap: anywhere; back
 .kind-tab.setup { border-style: dashed; background: transparent; }
 .kind-tab.setup strong { display: flex; align-items: center; gap: 6px; }
 
+/* --- Páginas de OpenStack (lo de Horizon) -------------------------------------- */
+.os-create { margin-bottom: 16px; }
+.os-create .inline-form { margin-top: 4px; }
+.os-create .inline-form .checkbox { flex-direction: row; align-self: center; }
+.os-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+.os-actions form { display: contents; }
+.os-card { padding: 16px 18px; }
+.os-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.os-card-title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.os-card-title .icon { align-self: center; color: var(--muted); }
+.os-card-title h2 { margin: 0; font-size: 19px; }
+.os-table td { vertical-align: middle; }
+.dir { display: inline-block; padding: 0 7px; border-radius: var(--radius-sign); font-size: 13px; font-weight: 600; }
+.dir.ingress { background: var(--accent-soft); color: var(--accent); }
+.dir.egress { background: var(--code-bg); color: var(--muted); }
+.rule-form, .compact-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.rule-form { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.rule-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.rule-form input { width: 120px; }
+.rule-form input[name=remote] { width: 150px; }
+.compact-form select { min-height: 30px; padding: 3px 8px; font-size: 13.5px; max-width: 320px; }
+.compact-form input { min-height: 30px; width: 80px; padding: 3px 8px; }
+.os-using, .os-ifaces { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
+.os-ifaces .members-title { flex-basis: 100%; }
+.chip-form { display: contents; }
+.chip-x { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-left: 2px; padding: 0; border: 0; border-radius: var(--radius-sign); background: none; color: var(--muted); cursor: pointer; }
+.chip-x:hover { background: var(--danger); color: #fff; }
+.chip-x .icon { width: 12px; height: 12px; }
+.chip-add select { min-height: 28px; padding: 2px 6px; font-size: 13px; }
+.os-status { display: inline-block; padding: 0 7px; border-radius: var(--radius-sign); font-size: 13px; font-weight: 600; background: var(--code-bg); color: var(--muted); }
+.os-status.ok { background: var(--ok-bg); color: var(--ok-text); }
+.os-status.bad { background: var(--err-bg); color: var(--err-text); }
+.os-status.busy { background: var(--warn-bg); color: var(--warn-text); }
+.os-extend { margin-top: 0; }
+.os-extend > summary { font-size: 13px; }
+.os-gw { margin: -4px 0 4px; }
+.subnet-del { display: inline; margin-left: 6px; }
+.net-title .icon { color: var(--muted); }
+.os-two { margin-bottom: 8px; }
+.openstack-nav .nav-item { font-size: 14px; }
+
 /* --- Topología de OpenStack ------------------------------------------------ */
 .topo-card { padding: 12px; }
 .topo-scroll { overflow-x: auto; }

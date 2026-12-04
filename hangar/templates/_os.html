@@ -1,0 +1,27 @@
+{# Piezas comunes de las páginas de OpenStack #}
+{% macro os_head(title, sub, busy=false) %}
+<nav class="crumbs" aria-label="Estás en"><a href="/?kind=openstack">OpenStack</a>{{ icon("chevron-right") }}<span>{{ title }}</span></nav>
+<div class="page-head">
+  <div>
+    <h1 class="page-title">{{ title }}</h1>
+    <p class="page-sub">{{ sub }}</p>
+  </div>
+  <a class="btn" href="?">{{ icon("restart") }} Actualizar</a>
+</div>
+{% if busy %}<div data-autorefresh="5" hidden></div>{% endif %}
+{% endmacro %}
+
+{% macro flash(msg, error) %}
+{% if msg %}<div class="alert ok" data-toast>{{ icon("check") }}<span>{{ msg }}</span></div>{% endif %}
+{% if error %}<div class="alert error">{{ icon("alert") }}<span>{{ error }}</span></div>{% endif %}
+{% endmacro %}
+
+{# Estado de un recurso de OpenStack en español, con su color #}
+{% macro status(value) %}
+{% set es = {"available": "disponible", "in-use": "en uso", "creating": "creándose", "attaching": "conectándose",
+             "detaching": "desconectándose", "extending": "ampliándose", "deleting": "borrándose", "error": "error",
+             "active": "lista", "queued": "en cola", "saving": "guardándose", "ACTIVE": "activo", "DOWN": "caído",
+             "error_deleting": "error al borrar", "error_extending": "error al ampliar", "reserved": "reservado"} %}
+{% set cls = "ok" if value in ("available", "in-use", "active", "ACTIVE") else ("bad" if "error" in value or value == "DOWN" else "busy") %}
+<span class="os-status {{ cls }}">{{ es.get(value, value) }}</span>
+{% endmacro %}

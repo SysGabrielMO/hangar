@@ -95,6 +95,38 @@ function showUpdateBanner(state) {
   banner.querySelector(".js-restart").hidden = state.full || !state.can_restart;
 }
 
+// Páginas de OpenStack con algo en marcha: se recargan solas hasta que termina,
+// salvo que estés escribiendo en algún formulario
+(() => {
+  const flag = document.querySelector("[data-autorefresh]");
+  if (!flag) return;
+  let typing = false;
+  document.addEventListener("input", () => { typing = true; });
+  setTimeout(() => {
+    if (!typing && !document.querySelector("dialog[open]")) location.reload();
+  }, Number(flag.dataset.autorefresh || 5) * 1000);
+})();
+
+// Grupos de seguridad: los campos de protocolo y puertos solo en «Personalizada»
+document.querySelectorAll("[data-rule-form]").forEach((form) => {
+  const preset = form.querySelector("[data-rule-preset]");
+  const sync = () => form.querySelectorAll("[data-custom]").forEach((el) => {
+    el.hidden = preset.value !== "custom";
+  });
+  preset.addEventListener("change", sync);
+  sync();
+});
+
+// Pares de claves: si eliges una clave de ~/.ssh, no hace falta pegarla
+(() => {
+  const local = document.getElementById("k-local");
+  const paste = document.querySelector("[data-paste]");
+  if (!local || !paste) return;
+  const sync = () => { paste.hidden = local.value !== ""; };
+  local.addEventListener("change", sync);
+  sync();
+})();
+
 // --- Tema claro / oscuro --------------------------------------------------
 
 document.getElementById("theme-toggle")?.addEventListener("click", () => {

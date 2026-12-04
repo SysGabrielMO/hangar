@@ -27,11 +27,21 @@
       </a>
       <a href="/consoles" class="nav-item">{{ icon("terminal") }} Consolas</a>
       <a href="/networks" class="nav-item {{ 'active' if path.startswith('/networks') }}">{{ icon("network") }} Redes</a>
-      {% if "openstack" in drivers %}
-      <a href="/openstack/topology" class="nav-item {{ 'active' if path.startswith('/openstack/topology') }}">{{ icon("layers") }} Topología</a>
-      {% endif %}
       <a href="/status" class="nav-item {{ 'active' if path.startswith('/status') }}">{{ icon("activity") }} Estado</a>
     </nav>
+
+    {% if "openstack" in drivers %}
+    <div class="nav-title">OpenStack</div>
+    <nav class="nav openstack-nav" aria-label="OpenStack">
+      {% for href, label, ico in [("/?kind=openstack", "Instancias", "server"), ("/openstack/topology", "Topología", "layers"),
+                                   ("/openstack/networks", "Redes", "network"), ("/openstack/routers", "Routers", "router"),
+                                   ("/openstack/security-groups", "Grupos de seguridad", "shield"),
+                                   ("/openstack/floating-ips", "IPs flotantes", "globe"), ("/openstack/volumes", "Volúmenes", "disk"),
+                                   ("/openstack/keypairs", "Pares de claves", "key"), ("/openstack/images", "Imágenes", "image")] %}
+      <a href="{{ href }}" class="nav-item {{ 'active' if href.startswith('/openstack') and path.startswith(href) }}">{{ icon(ico) }} {{ label }}</a>
+      {% endfor %}
+    </nav>
+    {% endif %}
 
     <div class="nav-title">Módulos</div>
     <nav class="nav modules" aria-label="Módulos">

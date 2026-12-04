@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "_os.html" import os_head, flash %}
+{% block title %}Redes de OpenStack · Hangar{% endblock %}
+{% macro subnet_fields(prefix) %}
+<label>Subred (CIDR) <input name="cidr" required placeholder="10.0.10.0/24"></label>
+<label>Puerta de enlace <input name="gateway" placeholder="automática (.1)"></label>
+<label>DNS <input name="dns" placeholder="opcional: 1.1.1.1 8.8.8.8"></label>
+<label class="checkbox"><input type="checkbox" name="dhcp" value="1" checked> DHCP</label>
+<label class="checkbox" title="Para redes internas sin salida: las instancias no tendrán ruta por defecto por aquí"><input type="checkbox" name="no_gateway" value="1"> Sin puerta de enlace</label>
+{% endmacro %}
+{% block content %}
+{{ os_head("Redes", "Las redes de tu proyecto y sus subredes. Para que una red salga a Internet, conéctala a un router con salida.") }}
+{{ flash(msg, error) }}
+
+<details class="card os-create" {{ "open" if networks | selectattr("mine") | list | length == 0 }}>
+  <summary>{{ icon("plus") }}Nueva red{{ icon("chevron-down", "chev") }}</summary>
+  <form method="post" action="/openstack/networks/create" class="inline-form">
+    <label>Nombre <input name="name" required placeholder="Red_Intra"></label>
+    {{ subnet_fields("new") }}
+    <button class="btn primary">Crear red</button>
+  </form>
+</details>
+
+<div class="net-grid">
+{% for n in networks %}
+<article class="card net-card" id="n-{{ n.id }}">
+  <header class="net-head">
+    <div class="net-title">
+      <span class="dot running"></span><h3>{{ n.name }}</h3>
+      {% if n.external %}<span class="tag">externa</span>{% endif %}
+      {% if n.shared %}<span class="tag">compartida</span>{% endif %}
+    </div>
+    {% if n.mine and not n.external %}
+    <form method="post" action="/openstack/networks/{{ n.id }}/delete"
+          data-confirm-title="Borrar la red «{{ n.name }}»" data-confirm-label="Borrar" data-confirm-danger
+          data-confirm="Se borra con sus subredes. Si hay instancias o routers conectados, OpenStack no dejará borrarla: desconéctalos antes.">
+      <button class="btn small danger subtle" title="Borrar la red" aria-label="Borrar la red {{ n.name }}">{{ icon("trash") }}</button>
+    </form>
+    {% endif %}
+  </header>
+  {% for s in n.subnets %}
+  <dl class="net-facts">
+    <div><dt>Subred</dt><dd class="mono">{{ s.cidr }}</dd></div>
+    <div><dt>Puerta de enlace</dt><dd class="mono">{{ s.gateway_ip or "ninguna" }}</dd></div>
+    <div><dt>DHCP</dt><dd>{{ "sí" if s.is_dhcp_enabled else "no" }}</dd></div>
+    <div><dt>DNS</dt><dd class="mono">{{ (s.dns_nameservers or []) | join(", ") or "—" }}
+      {% if n.mine and n.subnets | length > 1 %}
+      <form method="post" action="/openstack/subnets/{{ s.id }}/delete" class="subnet-del"
+            data-confirm-title="Borrar la subred {{ s.cidr }}" data-confirm-label="Borrar" data-confirm-danger
+            data-confirm="Si hay algo conectado a esta subred, OpenStack no dejará borrarla.">
+        <button class="btn small danger subtle icon-only" title="Borrar la subred" aria-label="Borrar la subred {{ s.cidr }}">{{ icon("x") }}</button>
+      </form>
+      {% endif %}</dd></div>
+  </dl>
+  {% else %}
+  <p class="muted small">Sin subred: las instancias no tendrán IP en esta red.</p>
+  {% endfor %}
+  <div class="members">
+    <span class="members-title">{{ n.servers | length }} {{ "instancia" if n.servers | length == 1 else "instancias" }}{% if n.routers %} · {{ n.routers }} router{{ "es" if n.routers != 1 }}{% endif %}</span>
+    {% for s in n.servers %}<span class="member"><span class="badge openstack">OS</span>{{ s }}</span>{% endfor %}
+  </div>
+  {% if n.mine and not n.external %}
+  <details class="fold">
+    <summary>Añadir otra subred</summary>
+    <form method="post" action="/openstack/networks/{{ n.id }}/subnets" class="inline-form">
+      <label>Nombre <input name="name" required value="{{ n.name }}-subred-{{ n.subnets | length + 1 }}"></label>
+      {{ subnet_fields(n.id) }}
+      <button class="btn small primary">Añadir</button>
+    </form>
+  </details>
+  {% endif %}
+</article>
+{% endfor %}
+</div>
+{% endblock %}

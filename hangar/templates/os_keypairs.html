@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% from "_os.html" import os_head, flash %}
+{% block title %}Pares de claves · Hangar{% endblock %}
+{% block content %}
+{{ os_head("Pares de claves", "Las claves SSH que OpenStack mete en las instancias al crearlas, para entrar sin contraseña.") }}
+{{ flash(msg, error) }}
+
+<div class="grid os-two">
+  <section class="card">
+    <h2>{{ icon("key") }}Importar tu clave pública</h2>
+    <form method="post" action="/openstack/keypairs/import" class="edit-form">
+      <div class="field"><label for="k-name">Nombre</label><input id="k-name" name="name" required placeholder="portatil"></div>
+      {% if local_keys %}
+      <div class="field"><label for="k-local">De este equipo</label>
+        <select id="k-local" name="local">
+          {% for k in local_keys %}<option value="{{ k }}">~/.ssh/{{ k }}</option>{% endfor %}
+          <option value="">Pegarla a mano…</option>
+        </select>
+      </div>
+      {% endif %}
+      <div class="field" {{ "data-paste" if local_keys }}><label for="k-pub">Clave pública</label>
+        <textarea id="k-pub" name="public_key" rows="3" placeholder="ssh-ed25519 AAAA… usuario@equipo"></textarea></div>
+      <div class="form-foot"><button class="btn primary">Importar</button></div>
+    </form>
+  </section>
+  <section class="card">
+    <h2>{{ icon("plus") }}Crear un par nuevo</h2>
+    <form method="post" action="/openstack/keypairs/create" class="edit-form">
+      <div class="field"><label for="k-new">Nombre</label><input id="k-new" name="name" required placeholder="clase-asir"
+             pattern="[A-Za-z0-9][A-Za-z0-9._\-]*"></div>
+      <p class="muted small">OpenStack genera las dos claves y solo da la privada una vez: Hangar la guarda en
+        <code>~/.ssh/&lt;nombre&gt;.pem</code>, legible solo por ti.</p>
+      <div class="form-foot"><button class="btn primary">Crear par</button></div>
+    </form>
+  </section>
+</div>
+
+<h2 class="section-title">En tu proyecto · {{ keys | length }}</h2>
+{% if keys %}
+<div class="table-wrap">
+<table class="os-table">
+  <thead><tr><th>Nombre</th><th>Tipo</th><th>Huella</th><th></th></tr></thead>
+  <tbody>
+  {% for k in keys %}
+    <tr>
+      <td><strong>{{ k.name }}</strong></td>
+      <td class="muted">{{ k.type or "ssh" }}</td>
+      <td class="mono small">{{ k.fingerprint }}</td>
+      <td class="right">
+        <form method="post" action="/openstack/keypairs/{{ k.name | urlencode }}/delete"
+              data-confirm-title="Borrar el par «{{ k.name }}»" data-confirm-label="Borrar" data-confirm-danger
+              data-confirm="Las instancias que ya lo tienen siguen igual; solo deja de ofrecerse al crear instancias nuevas.">
+          <button class="btn small danger subtle" title="Borrar" aria-label="Borrar {{ k.name }}">{{ icon("trash") }}</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<div class="card"><div class="empty-state">{{ icon("key") }}
+  <p><strong>No tienes pares de claves</strong>Importa tu clave pública arriba para entrar en las instancias por SSH.</p></div></div>
+{% endif %}
+{% endblock %}

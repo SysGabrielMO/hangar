@@ -215,6 +215,7 @@ hangar/
   jobs.py              tareas en segundo plano
   db.py                módulo, descripción, notas y etiquetas (SQLite en ~/.local/share/hangar)
   health.py            página «Estado»: qué funciona, qué no y cómo arreglarlo
+  openstack_ui.py      lo de Horizon: redes, routers, grupos, IPs flotantes, volúmenes…
   drivers/
     base.py            modelo Machine y la interfaz común de los drivers
     kvm.py             libvirt (qemu:///system)
@@ -394,6 +395,38 @@ ninguno, Hangar funciona igual y simplemente no enseña OpenStack
 - **Cuota**: la portada enseña cuántas instancias, vCPU y RAM llevas usadas de
   tu proyecto, y el formulario de alta lo recuerda antes de crear.
 - **Renombrar** desde Ajustes. El flavor se cambia desde Horizon.
+
+### Lo de Horizon, dentro de Hangar
+
+En la barra lateral, el grupo **OpenStack** tiene los mismos apartados que el
+menú *Proyecto* de Horizon, con lo que se usa en clase:
+
+- **Redes**: crear redes con su subred (CIDR, puerta de enlace o ninguna, DHCP,
+  DNS), añadir y borrar subredes y borrar redes.
+- **Routers**: crearlos con o sin salida a la red externa, conectar y
+  desconectar subredes, dar o quitar la salida y borrarlos (les quita antes las
+  interfaces).
+- **Grupos de seguridad**: crearlos y borrarlos; añadir reglas con atajos
+  (SSH, HTTP, HTTPS, ICMP, DNS, MySQL, PostgreSQL, MongoDB, RDP…) o
+  personalizadas (protocolo, puertos, origen y dirección), quitar reglas y
+  aplicar o quitar el grupo a una instancia.
+- **IPs flotantes**: reservar, asociar a una instancia, desasociar y liberar.
+- **Volúmenes**: crear (vacíos o desde una imagen), conectar a una instancia,
+  desconectar, ampliar y borrar.
+- **Pares de claves**: importar tu clave pública (o elegir una de `~/.ssh`) o
+  crear un par nuevo; la clave privada se guarda en `~/.ssh/<nombre>.pem`,
+  legible solo por ti.
+- **Imágenes**: ver las de la nube y las tuyas, crear una imagen de una
+  instancia y borrar las tuyas.
+- **Topología** de red, como la de Horizon.
+
+En la ficha de cada instancia, la pestaña **Snapshots** ya funciona: crea una
+imagen de la instancia, **Volver a este** la reconstruye desde esa imagen
+(conserva nombre, IPs y volúmenes) y se pueden borrar.
+
+Todo es real en la nube, como en Horizon: lo que borra o corta algo pide
+confirmación. Mientras un volumen o una imagen se están creando, la página se
+recarga sola hasta que terminan.
 
 No hay pestañas de Rendimiento ni Usuarios para OpenStack: la nube no da el
 consumo de las instancias a usuarios normales. Tampoco cuentan para la RAM de este equipo. La lista se pide a la nube

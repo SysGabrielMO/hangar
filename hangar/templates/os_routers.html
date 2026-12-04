@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% from "_os.html" import os_head, flash %}
+{% block title %}Routers · Hangar{% endblock %}
+{% block content %}
+{{ os_head("Routers", "Unen tus redes entre sí y, con salida a la red externa, las sacan a Internet.") }}
+{{ flash(msg, error) }}
+
+<details class="card os-create" {{ "open" if not routers }}>
+  <summary>{{ icon("plus") }}Nuevo router{{ icon("chevron-down", "chev") }}</summary>
+  <form method="post" action="/openstack/routers/create" class="inline-form">
+    <label>Nombre <input name="name" required placeholder="RouterProyecto"></label>
+    <label>Salida al exterior
+      <select name="external">
+        {% for id, name in ext_nets %}<option value="{{ id }}">{{ name }}</option>{% endfor %}
+        <option value="">Sin salida (solo une redes internas)</option>
+      </select>
+    </label>
+    <button class="btn primary">Crear router</button>
+  </form>
+</details>
+
+<div class="net-grid">
+{% for r in routers %}
+<article class="card net-card" id="r-{{ r.id }}">
+  <header class="net-head">
+    <div class="net-title">{{ icon("router") }}<h3>{{ r.name }}</h3>
+      <span class="tag">{{ "activo" if r.status == "ACTIVE" else r.status | lower }}</span></div>
+    <form method="post" action="/openstack/routers/{{ r.id }}/delete"
+          data-confirm-title="Borrar el router «{{ r.name }}»" data-confirm-label="Borrar" data-confirm-danger
+          data-confirm="Primero se desconectan sus {{ r.ifaces | length }} subredes y luego se borra: esas redes se quedan sin salida.">
+      <button class="btn small danger subtle" title="Borrar el router" aria-label="Borrar el router {{ r.name }}">{{ icon("trash") }}</button>
+    </form>
+  </header>
+  <dl class="net-facts">
+    <div><dt>Salida al exterior</dt><dd>{{ r.gw_net or "ninguna" }}</dd></div>
+    <div><dt>IP externa</dt><dd class="mono">{{ r.gw_ip or "—" }}</dd></div>
+  </dl>
+  {% if r.gw_net %}
+  <form method="post" action="/openstack/routers/{{ r.id }}/gateway" class="inline-form compact-form os-gw"
+        data-confirm-title="Quitar la salida de «{{ r.name }}»" data-confirm-label="Quitar"
+        data-confirm="Las redes de este router se quedan sin Internet (y sus IPs flotantes dejan de funcionar).">
+    <input type="hidden" name="network_id" value="">
+    <button class="btn small">Quitar la salida</button>
+  </form>
+  {% else %}
+  <form method="post" action="/openstack/routers/{{ r.id }}/gateway" class="inline-form compact-form os-gw">
+    <select name="network_id" aria-label="Red externa">{% for id, name in ext_nets %}<option value="{{ id }}">{{ name }}</option>{% endfor %}</select>
+    <button class="btn small">Dar salida</button>
+  </form>
+  {% endif %}
+
+  <div class="os-ifaces">
+    <span class="members-title">Subredes conectadas</span>
+    {% for i in r.ifaces %}
+    <form method="post" action="/openstack/routers/{{ r.id }}/interfaces/{{ i.subnet }}/delete" class="chip-form"
+          data-confirm-title="Desconectar {{ i.cidr }} de «{{ r.name }}»" data-confirm-label="Desconectar"
+          data-confirm="La red {{ i.net }} pierde el camino por este router.">
+      <span class="member">{{ i.net }} · <span class="mono">{{ i.ip }}</span>
+        <button class="chip-x" title="Desconectar" aria-label="Desconectar {{ i.net }}">{{ icon("x") }}</button></span>
+    </form>
+    {% else %}<span class="muted small">ninguna</span>{% endfor %}
+    {% if free_subnets %}
+    <form method="post" action="/openstack/routers/{{ r.id }}/interfaces" class="inline-form chip-add">
+      <select name="subnet_id" required aria-label="Subred a conectar">
+        <option value="">Conectar subred…</option>
+        {% for s in free_subnets %}<option value="{{ s.id }}">{{ s.label }}</option>{% endfor %}
+      </select>
+      <button class="btn small">Conectar</button>
+    </form>
+    {% endif %}
+  </div>
+</article>
+{% else %}
+<div class="card"><div class="empty-state">{{ icon("router") }}
+  <p><strong>No tienes routers</strong>Crea uno arriba para que tus redes salgan a Internet.</p></div></div>
+{% endfor %}
+</div>
+{% endblock %}

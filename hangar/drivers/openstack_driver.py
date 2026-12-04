@@ -20,8 +20,8 @@ import threading
 import time
 from pathlib import Path
 
-from .base import (DeletePlan, Driver, DriverError, Field, Interface, Machine, Usage, User,
-                   human_bytes)
+from .base import (DeletePlan, Driver, DriverError, Field, Interface, Machine, Snapshot, Usage,
+                   User, human_bytes)
 
 CLOUD = os.environ.get("HANGAR_OS_CLOUD") or os.environ.get("OS_CLOUD") or "openstack"
 CLOUDINIT_DIR = Path(os.environ.get("HANGAR_CLOUDINIT_DIR")
@@ -83,9 +83,7 @@ class OpenStackDriver(Driver):
     hidden_tabs = ("metrics", "disks", "users")
     delete_needs_stop = False        # se puede borrar encendida, como en el script
     slow_delete = True               # borrar espera a OpenStack: va en segundo plano
-    no_snapshots_reason = ("Las instantáneas de OpenStack se guardan como imágenes del "
-                           "proyecto y Hangar todavía no las gestiona. Hazlas desde Horizon "
-                           "o con «openstack server image create».")
+    # Un snapshot de OpenStack es una imagen de la instancia (también sale en Imágenes)
 
     def __init__(self):
         self._conn = None
@@ -128,6 +126,11 @@ class OpenStackDriver(Driver):
             if name in ("NotFoundException", "ResourceNotFound"):
                 raise DriverError("No existe en OpenStack (¿la han borrado?).") from e
             raise DriverError(f"OpenStack: {_err(e)}") from e
+
+    def invalidate(self) -> None:
+        """Tras crear o borrar algo desde Hangar: todo se vuelve a pedir a la nube."""
+        self._catalog.clear()
+        self._forget()
 
     def _forget(self) -> None:
         self._quota = (0.0, self._quota[1])        # se vuelve a pedir, pero se sigue enseñando
@@ -188,6 +191,87 @@ class OpenStackDriver(Driver):
             value = None
         self._quota = (time.monotonic(), value)
         return value
+
+    # --- Snapshots: imágenes de la instancia ----------------------------------------
+
+    SNAPSHOT_TIMEOUT = 30 * 60
+
+    def _snapshot_images(self, machine_id: str) -> list:
+        c = self._c()
+        return [i for i in self._call(lambda: list(c.image.images()))
+                if (i.properties or {}).get("instance_uuid") == machine_id]
+
+    def snapshots(self, machine_id: str) -> list[Snapshot]:
+        images = sorted(self._snapshot_images(machine_id), key=lambda i: i.created_at or "")
+        state_es = {"active": "lista", "queued": "en cola", "saving": "guardándose"}
+        return [Snapshot(name=i.name, created=(i.created_at or "").replace("T", " ")[:16],
+                         description=(i.properties or {}).get("description", ""),
+                         state=state_es.get(i.status, i.status)) for i in images]
+
+    def _snapshot(self, machine_id: str, name: str):
+        found = [i for i in self._snapshot_images(machine_id) if i.name == name]
+        if not found:
+            raise DriverError(f"No existe el snapshot «{name}» de esta instancia.")
+        return found[-1]
+
+    def create_snapshot(self, machine_id: str, name: str, description: str, log) -> str:
+        c = self._c()
+        server = self._server(machine_id)
+        if any(i.name == name for i in self._snapshot_images(machine_id)):
+            raise DriverError(f"Ya hay un snapshot «{name}» de esta instancia.")
+        log(f"Pidiendo a OpenStack una imagen de {server.name}"
+            + (" (está encendida: mejor apagada para que el disco quede consistente)."
+               if server.status == "ACTIVE" else "."))
+        metadata = {"description": description} if description else None
+        image = self._call(c.compute.create_server_image, server, name, metadata=metadata)
+        image_id = getattr(image, "id", image)
+        deadline = time.monotonic() + self.SNAPSHOT_TIMEOUT
+        last = ""
+        while True:
+            img = self._call(c.image.get_image, image_id)
+            if img.status != last:
+                log(f"  estado: {img.status}")
+                last = img.status
+            if img.status == "active":
+                break
+            if img.status in ("killed", "deleted"):
+                raise DriverError("OpenStack no pudo terminar la imagen.")
+            if time.monotonic() > deadline:
+                raise DriverError("La imagen tarda demasiado; mira su estado en Imágenes.")
+            time.sleep(4)
+        self.invalidate()
+        log(f"Snapshot «{name}» listo ({(img.size or 0) / 2**30:.1f} GiB). También sale en Imágenes.")
+        return name
+
+    def revert_snapshot(self, machine_id: str, name: str, log) -> None:
+        """Reconstruye la instancia desde la imagen: el disco vuelve a como estaba,
+        y conserva nombre, IPs, IP flotante y volúmenes conectados."""
+        c = self._c()
+        server = self._server(machine_id)
+        image = self._snapshot(machine_id, name)
+        log(f"Reconstruyendo {server.name} desde «{name}»…")
+        self._call(c.compute.rebuild_server, server, image.id)
+        self._forget()
+        deadline = time.monotonic() + BUILD_TIMEOUT
+        time.sleep(3)
+        while True:
+            s = self._call(c.compute.get_server, server.id)
+            if s.status == "ACTIVE" and not s.task_state:
+                break
+            if s.status == "ERROR":
+                fault = (getattr(s, "fault", None) or {}).get("message", "sin detalle")
+                raise DriverError(f"La reconstrucción falló: {fault}")
+            if time.monotonic() > deadline:
+                raise DriverError("La reconstrucción tarda demasiado; mira el estado en la ficha.")
+            time.sleep(3)
+        self.invalidate()
+        log("Listo: la instancia ha vuelto al snapshot.")
+
+    def delete_snapshot(self, machine_id: str, name: str, log) -> None:
+        image = self._snapshot(machine_id, name)
+        self._call(self._c().image.delete_image, image)
+        self.invalidate()
+        log(f"Snapshot «{name}» borrado.")
 
     # --- Topología de red (como «Red → Topología de red» de Horizon) ------------
 

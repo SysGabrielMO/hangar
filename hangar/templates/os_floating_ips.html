@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% from "_os.html" import os_head, flash %}
+{% block title %}IPs flotantes · Hangar{% endblock %}
+{% block content %}
+{{ os_head("IPs flotantes", "Las IPs públicas de tu proyecto: con una, la instancia se ve desde fuera (ssh, web…).") }}
+{{ flash(msg, error) }}
+
+<div class="os-actions">
+  {% for net_id, net_name in ext_nets %}
+  <form method="post" action="/openstack/floating-ips/allocate">
+    <input type="hidden" name="network_id" value="{{ net_id }}">
+    <button class="btn primary">{{ icon("plus") }} Reservar una IP en {{ net_name }}</button>
+  </form>
+  {% endfor %}
+</div>
+
+{% if ips %}
+<div class="table-wrap">
+<table class="os-table">
+  <thead><tr><th>IP flotante</th><th>Red</th><th>Asociada a</th><th></th></tr></thead>
+  <tbody>
+  {% for ip in ips %}
+    <tr>
+      <td><button class="copy" type="button" data-copy="{{ ip.ip }}" title="Copiar la IP">{{ ip.ip }}{{ icon("copy") }}</button></td>
+      <td class="muted">{{ ip.net }}</td>
+      <td>
+        {% if ip.port %}
+        <strong>{{ ip.server or "otro recurso" }}</strong> <span class="mono muted small">→ {{ ip.fixed }}</span>
+        {% else %}
+        <form method="post" action="/openstack/floating-ips/{{ ip.id }}/associate" class="inline-form compact-form">
+          <select name="port_id" required aria-label="Instancia a la que asociar {{ ip.ip }}">
+            <option value="">Libre · asociar a…</option>
+            {% for p in ports %}<option value="{{ p.port }}">{{ p.label }}</option>{% endfor %}
+          </select>
+          <button class="btn small">Asociar</button>
+        </form>
+        {% endif %}
+      </td>
+      <td class="right"><div class="row-actions">
+        {% if ip.port %}
+        <form method="post" action="/openstack/floating-ips/{{ ip.id }}/disassociate"
+              data-confirm-title="Desasociar {{ ip.ip }}" data-confirm-label="Desasociar"
+              data-confirm="{{ ip.server or 'La instancia' }} deja de verse desde fuera con esta IP. La IP sigue reservada en tu proyecto.">
+          <button class="btn small">Desasociar</button>
+        </form>
+        {% endif %}
+        <form method="post" action="/openstack/floating-ips/{{ ip.id }}/release"
+              data-confirm-title="Liberar {{ ip.ip }}" data-confirm-label="Liberar" data-confirm-danger
+              data-confirm="La IP vuelve al pool: puede que no te vuelva a tocar la misma.{% if ip.port %} {{ ip.server }} dejará de verse desde fuera.{% endif %}">
+          <button class="btn small danger subtle">{{ icon("trash") }} Liberar</button>
+        </form>
+      </div></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<div class="card"><div class="empty-state">{{ icon("globe") }}
+  <p><strong>No tienes IPs flotantes</strong>Reserva una arriba y asóciala a una instancia para entrar desde fuera.</p></div></div>
+{% endif %}
+{% endblock %}

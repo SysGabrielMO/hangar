@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% from "_os.html" import os_head, flash, status %}
+{% block title %}Imágenes · Hangar{% endblock %}
+{% block content %}
+{{ os_head("Imágenes", "Los sistemas desde los que se crean instancias, y las imágenes que hayas hecho de las tuyas.", busy) }}
+{{ flash(msg, error) }}
+
+{% if servers %}
+<details class="card os-create">
+  <summary>{{ icon("camera") }}Crear una imagen de una instancia{{ icon("chevron-down", "chev") }}</summary>
+  <form method="post" action="/openstack/images/snapshot" class="inline-form">
+    <label>Instancia
+      <select name="server_id" required>{% for s in servers %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select>
+    </label>
+    <label>Nombre de la imagen <input name="name" required placeholder="web-configurada"></label>
+    <button class="btn primary">Crear imagen</button>
+  </form>
+  <p class="muted small">Sirve para crear otras instancias iguales. Mejor con la instancia apagada, para que el disco esté consistente.</p>
+</details>
+{% endif %}
+
+<div class="table-wrap">
+<table class="os-table">
+  <thead><tr><th>Imagen</th><th>Estado</th><th>Tamaño</th><th>Visibilidad</th><th>Creada</th><th></th></tr></thead>
+  <tbody>
+  {% for i in images %}
+    <tr>
+      <td><strong>{{ i.name }}</strong>
+        {% if i.snapshot_of %}<div class="muted small">imagen de {{ i.snapshot_of }}</div>{% elif i.is_snapshot %}<div class="muted small">imagen de una instancia</div>{% endif %}</td>
+      <td>{{ status(i.status) }}</td>
+      <td class="nowrap">{{ (i.size | human) if i.size else "—" }}</td>
+      <td>{{ {"public": "pública", "private": "privada", "shared": "compartida", "community": "comunidad"}.get(i.visibility, i.visibility) }}{% if i.mine %} · <strong>tuya</strong>{% endif %}</td>
+      <td class="nowrap muted">{{ i.created }}</td>
+      <td class="right">
+        {% if i.mine and not i.busy %}
+        <form method="post" action="/openstack/images/{{ i.id }}/delete"
+              data-confirm-title="Borrar la imagen «{{ i.name }}»" data-confirm-label="Borrar" data-confirm-danger
+              data-confirm="Las instancias creadas desde ella siguen funcionando, pero no podrás crear más.">
+          <button class="btn small danger subtle" title="Borrar" aria-label="Borrar {{ i.name }}">{{ icon("trash") }}</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% from "_os.html" import os_head, flash %}
+{% block title %}Grupos de seguridad · Hangar{% endblock %}
+{% block content %}
+{{ os_head("Grupos de seguridad", "Qué tráfico deja entrar y salir cada instancia. Sin una regla que lo permita, no entra nada.") }}
+{{ flash(msg, error) }}
+
+<details class="card os-create" {{ "open" if not groups }}>
+  <summary>{{ icon("plus") }}Nuevo grupo de seguridad{{ icon("chevron-down", "chev") }}</summary>
+  <form method="post" action="/openstack/security-groups/create" class="inline-form">
+    <label>Nombre <input name="name" required placeholder="web"></label>
+    <label>Descripción <input name="description" placeholder="HTTP y HTTPS desde fuera"></label>
+    <button class="btn primary">Crear grupo</button>
+  </form>
+</details>
+
+<div class="stack">
+{% for g in groups %}
+<section class="card os-card" id="g-{{ g.id }}">
+  <header class="os-card-head">
+    <div class="os-card-title">
+      {{ icon("shield") }}<h2>{{ g.name }}</h2>
+      {% if g.description %}<span class="muted small">{{ g.description }}</span>{% endif %}
+    </div>
+    {% if g.name != "default" %}
+    <form method="post" action="/openstack/security-groups/{{ g.id }}/delete"
+          data-confirm-title="Borrar el grupo «{{ g.name }}»" data-confirm-label="Borrar" data-confirm-danger
+          data-confirm="Se borra el grupo y sus reglas. Si alguna instancia lo usa, OpenStack no dejará borrarlo.">
+      <button class="btn small danger subtle" title="Borrar el grupo" aria-label="Borrar el grupo {{ g.name }}">{{ icon("trash") }}</button>
+    </form>
+    {% endif %}
+  </header>
+
+  {% if g.rules %}
+  <div class="table-wrap flat">
+  <table class="os-table">
+    <thead><tr><th>Dirección</th><th>Protocolo</th><th>Puertos</th><th>Origen / destino</th><th>IP</th><th></th></tr></thead>
+    <tbody>
+    {% for r in g.rules %}
+      <tr>
+        <td><span class="dir {{ r.direction }}">{{ "Entrada" if r.direction == "ingress" else "Salida" }}</span></td>
+        <td class="mono">{{ r.proto }}</td>
+        <td class="mono">{{ r.ports }}</td>
+        <td class="mono">{{ r.remote }}</td>
+        <td class="muted small">{{ r.ether }}</td>
+        <td class="right">
+          <form method="post" action="/openstack/security-groups/{{ g.id }}/rules/{{ r.id }}/delete"
+                data-confirm-title="Quitar la regla" data-confirm-label="Quitar" data-confirm-danger
+                data-confirm="{{ 'Entrada' if r.direction == 'ingress' else 'Salida' }} {{ r.proto }} {{ r.ports }} desde {{ r.remote }}.">
+            <button class="btn small danger subtle icon-only" title="Quitar la regla" aria-label="Quitar la regla">{{ icon("x") }}</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">Sin reglas: no deja pasar nada.</p>
+  {% endif %}
+
+  <form method="post" action="/openstack/security-groups/{{ g.id }}/rules" class="rule-form" data-rule-form>
+    <label>Añadir regla
+      <select name="preset" data-rule-preset>
+        {% for key, (label, _p, _a, _b) in presets.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label data-custom hidden>Protocolo
+      <select name="protocol"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="icmp">ICMP</option><option value="">Cualquiera</option></select>
+    </label>
+    <label data-custom hidden>Puerto <input name="port_from" type="number" min="1" max="65535" placeholder="8080"></label>
+    <label data-custom hidden>hasta <input name="port_to" type="number" min="1" max="65535" placeholder="(igual)"></label>
+    <label>Desde <input name="remote" value="0.0.0.0/0" title="0.0.0.0/0 = cualquier sitio"></label>
+    <label>Dirección
+      <select name="direction"><option value="ingress">Entrada</option><option value="egress">Salida</option></select>
+    </label>
+    <button class="btn small primary">{{ icon("plus") }} Añadir</button>
+  </form>
+
+  <div class="os-using">
+    <span class="muted small">Lo usan:</span>
+    {% for s in g.servers %}
+    <form method="post" action="/openstack/security-groups/{{ g.id }}/servers" class="chip-form"
+          data-confirm-title="Quitar «{{ g.name }}» de {{ s.name }}" data-confirm-label="Quitar"
+          data-confirm="Sus reglas dejan de aplicarse a {{ s.name }} al momento.">
+      <input type="hidden" name="server_id" value="{{ s.id }}"><input type="hidden" name="action" value="remove">
+      <span class="member">{{ s.name }}<button class="chip-x" title="Quitar de {{ s.name }}" aria-label="Quitar de {{ s.name }}">{{ icon("x") }}</button></span>
+    </form>
+    {% else %}<span class="muted small">ninguna instancia</span>{% endfor %}
+    {% if g.others %}
+    <form method="post" action="/openstack/security-groups/{{ g.id }}/servers" class="inline-form chip-add">
+      <input type="hidden" name="action" value="add">
+      <select name="server_id" required aria-label="Aplicar a una instancia">
+        <option value="">Aplicar a…</option>
+        {% for s in g.others %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}
+      </select>
+      <button class="btn small">Aplicar</button>
+    </form>
+    {% endif %}
+  </div>
+</section>
+{% endfor %}
+</div>
+{% endblock %}

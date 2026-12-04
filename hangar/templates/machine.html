@@ -452,7 +452,7 @@
         <td><div class="row-actions">
           <form method="post" action="{{ base_url }}/snapshots/{{ s.name | urlencode }}/revert"
                 data-confirm-title="Volver a «{{ s.name }}»" data-confirm-label="Volver a este snapshot"
-                data-confirm="La máquina vuelve a como estaba el {{ s.created }}. Se pierde todo lo que haya cambiado después.">
+                data-confirm="La máquina vuelve a como estaba el {{ s.created }}. Se pierde todo lo que haya cambiado después.{% if m.kind == 'openstack' %} En OpenStack se reconstruye desde la imagen: conserva nombre, IPs y volúmenes conectados.{% endif %}">
             <button class="btn small">{{ icon("restart") }} Volver a este</button>
           </form>
           <form method="post" action="{{ base_url }}/snapshots/{{ s.name | urlencode }}/delete"
@@ -488,6 +488,8 @@
     <button class="btn primary" {{ "disabled" if m.kind == "lxc" and m.state != "stopped" }}>{{ icon("camera") }} Crear snapshot</button>
     {% if m.kind == "lxc" %}
     <span class="muted small">En LXC el contenedor debe estar apagado para crear o volver a un snapshot (se copia el rootfs entero).</span>
+    {% elif m.kind == "openstack" %}
+    <span class="muted small">Se guarda como una imagen del proyecto (tarda unos minutos). Mejor con la instancia apagada, para que el disco quede consistente.</span>
     {% elif m.state == "running" %}
     <span class="muted small">Está encendida: se guarda también la memoria, y la VM se pausa unos segundos.</span>
     {% endif %}
