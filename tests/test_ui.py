@@ -634,3 +634,41 @@ def test_every_row_has_a_delete_button(client, monkeypatch):
     assert page.count('class="btn small icon-only delete-row"') == 2
     assert 'data-delete="/api/delete-plan/lxc/b"' in page
     assert 'id="delete-dialog"' in page
+
+
+# --- Una nube que no contesta no deja la portada en blanco ------------------------------
+
+def test_slow_remote_driver_does_not_block_the_list(monkeypatch):
+    import threading
+    release = threading.Event()
+
+    class Slow:
+        remote, label = True, "OpenStack"
+
+        def list(self):
+            release.wait(10)
+            return [Machine("openstack", "i1", "web", "running")]
+
+    class Local:
+        remote = False
+
+        def list(self):
+            return [Machine("kvm", "a", "local", "stopped")]
+
+    monkeypatch.setattr(common, "DRIVERS", {"kvm": Local(), "openstack": Slow()})
+    monkeypatch.setattr(common, "REMOTE_WAIT", 0.2)
+    monkeypatch.setattr(common, "_remote_pending", {})
+    monkeypatch.setattr(common, "_remote_last", {})
+    for name in ("all_last_ips", "all_iface_ips"):
+        monkeypatch.setattr(db, name, lambda: {})
+    monkeypatch.setattr(db, "save_last_ips", lambda *args: None)
+
+    started = time.monotonic()
+    machines, errors = common._list_all_now()
+    assert time.monotonic() - started < 2
+    assert [m.name for m in machines] == ["local"] and "no responde todavía" in errors["openstack"]
+
+    release.set()                                   # la nube contesta por fin
+    time.sleep(0.2)
+    machines, errors = common._list_all_now()
+    assert sorted(m.name for m in machines) == ["local", "web"] and not errors

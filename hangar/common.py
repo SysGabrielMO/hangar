@@ -6,7 +6,8 @@ import secrets
 import shutil
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -135,18 +136,59 @@ def driver_or_404(kind: str) -> Driver:
     return DRIVERS[kind]
 
 
-def _list_all_now():
-    """Pide la lista a los tres drivers en paralelo; un fallo no tumba a los demás."""
-    def safe(d: Driver):
-        try:
-            return d.list(), None
-        except DriverError as e:
-            return [], str(e)
-        except Exception as e:      # un fallo inesperado de un driver no rompe la portada
-            return [], f"Error inesperado: {e!r}"
+def _safe_list(d: Driver):
+    try:
+        return d.list(), None
+    except DriverError as e:
+        return [], str(e)
+    except Exception as e:          # un fallo inesperado de un driver no rompe la portada
+        return [], f"Error inesperado: {e!r}"
 
-    with ThreadPoolExecutor() as pool:
-        results = dict(zip(DRIVERS, pool.map(safe, DRIVERS.values())))
+
+# Las máquinas remotas (OpenStack) se piden aparte y nunca se espera por ellas más
+# de REMOTE_WAIT: sin conexión con la nube, su librería tarda ~40 s en rendirse y
+# la portada (y la ventana de la app) se quedaría en blanco todo ese rato.
+REMOTE_WAIT = 2.5
+_remote_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="hangar-remoto")
+_remote_pending: dict[str, Future] = {}
+_remote_last: dict[str, list] = {}           # última lista buena de cada tipo remoto
+_remote_lock = threading.Lock()
+
+
+def _remote_list(kind: str, d: Driver):
+    with _remote_lock:
+        future = _remote_pending.get(kind)
+        if future is None:
+            future = _remote_pool.submit(_safe_list, d)
+            _remote_pending[kind] = future
+            # Cuando llegue tarde, que la interfaz lo recoja en su siguiente refresco
+            future.add_done_callback(lambda _f: invalidate_list())
+    try:
+        machines, error = future.result(timeout=REMOTE_WAIT)
+    except FutureTimeout:
+        last = _remote_last.get(kind, [])
+        label = getattr(d, "label", kind)
+        return list(last), (f"{label} tarda en responder: se enseña lo último que se vio y se "
+                            "actualizará solo." if last else
+                            f"{label} no responde todavía (¿hay conexión con la nube?). "
+                            "Saldrá en cuanto conteste.")
+    with _remote_lock:
+        if _remote_pending.get(kind) is future:
+            del _remote_pending[kind]
+    if error is None:
+        _remote_last[kind] = list(machines)
+    return machines, error
+
+
+def _list_all_now():
+    """Pide la lista a todos los drivers en paralelo; un fallo no tumba a los demás,
+    y uno remoto que no contesta no hace esperar a la portada."""
+    local = {k: d for k, d in DRIVERS.items() if not getattr(d, "remote", False)}
+    remote = {k: d for k, d in DRIVERS.items() if getattr(d, "remote", False)}
+    with ThreadPoolExecutor(max_workers=max(len(local) + len(remote), 1)) as pool:
+        futures = {k: pool.submit(_safe_list, d) for k, d in local.items()}
+        futures |= {k: pool.submit(_remote_list, k, d) for k, d in remote.items()}
+        results = {k: futures[k].result() for k in DRIVERS if k in futures}
     machines = [m for ms, _ in results.values() for m in ms]
     errors = {kind: err for kind, (_, err) in results.items() if err}
 

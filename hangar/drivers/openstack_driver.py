@@ -18,6 +18,8 @@ import os
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
 
 from .base import (DeletePlan, Driver, DriverError, Field, Interface, Machine, Snapshot, Usage,
@@ -33,6 +35,7 @@ CATALOG_TTL = 300           # imágenes, flavors, redes… cambian poco
 BUILD_TIMEOUT = 15 * 60
 DELETE_TIMEOUT = 5 * 60
 TOPOLOGY_TTL = 15           # la topología se vuelve a pedir como mucho cada 15 s
+PAGE_WAIT = 10              # una página de OpenStack espera a la nube como mucho esto
 QUOTA_TTL = 60              # la cuota del proyecto se vuelve a pedir como mucho cada minuto
 SERVER_TTL = 3              # una instancia leída se reutiliza 3 s (la ficha la pide varias veces)
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -52,6 +55,9 @@ STATUS_ES = {
 }
 USUARIOS_IMAGEN = {"debian": "debian", "ubuntu": "ubuntu", "rocky": "rocky",
                    "fedora": "fedora", "cirros": "cirros", "alma": "almalinux"}
+
+
+_page_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="hangar-openstack")
 
 
 def image_source(image) -> str | None:
@@ -124,6 +130,8 @@ class OpenStackDriver(Driver):
             name = type(e).__name__
             if name in ("ConnectFailure", "ConnectTimeout", "SSLError", "ConnectionError",
                         "DiscoveryFailure") or "identity endpoints" in str(e):
+                self._list_error = (time.monotonic(), "No se puede conectar con OpenStack: ¿hay "
+                                    "conexión con la nube (o la VPN del instituto)?")
                 raise DriverError("No se puede conectar con OpenStack: ¿hay conexión con la "
                                   "nube (o la VPN del instituto)?") from e
             if name in ("Unauthorized", "HttpException") and "401" in str(e):
@@ -132,6 +140,27 @@ class OpenStackDriver(Driver):
             if name in ("NotFoundException", "ResourceNotFound"):
                 raise DriverError("No existe en OpenStack (¿la han borrado?).") from e
             raise DriverError(f"OpenStack: {_err(e)}") from e
+
+    def offline_error(self) -> str:
+        """Si hace poco que la nube no respondía, el error (para no volver a esperar
+        ~40 s en cada página); vacío si no se sabe de ningún fallo reciente."""
+        failed_at, error = self._list_error
+        return error if error and time.monotonic() - failed_at < RETRY_AFTER else ""
+
+    def bounded(self, fn, timeout: float = PAGE_WAIT):
+        """Ejecuta fn() sin esperar más de `timeout`: si la nube no contesta, la
+        página avisa en vez de quedarse cargando (la llamada sigue por detrás y,
+        si falla, deja apuntado el error para las siguientes)."""
+        future = _page_pool.submit(fn)
+        try:
+            return future.result(timeout=timeout)
+        except FutureTimeout:
+            raise DriverError("OpenStack está tardando mucho en responder (¿hay conexión con "
+                              "la nube o la VPN del instituto?). Prueba otra vez en un momento.") from None
+
+    def check_online(self) -> None:
+        if error := self.offline_error():
+            raise DriverError(error)
 
     def invalidate(self) -> None:
         """Tras crear o borrar algo desde Hangar: todo se vuelve a pedir a la nube."""
@@ -177,7 +206,7 @@ class OpenStackDriver(Driver):
         if fresh:
             return value
         if wait:
-            return self._load_quota()
+            return None if self.offline_error() else self._load_quota()
         if self._quota_lock.acquire(blocking=False):
             def work():
                 try:
@@ -287,6 +316,7 @@ class OpenStackDriver(Driver):
         hit = self._catalog.get("topology")
         if hit and time.monotonic() - hit[0] < TOPOLOGY_TTL:
             return hit[1]
+        self.check_online()
         c = self._c()
         nets = self._call(lambda: list(c.network.networks()))
         subnets = {s.id: s for s in self._call(lambda: list(c.network.subnets()))}
@@ -591,6 +621,10 @@ class OpenStackDriver(Driver):
         return [n for n in nets if n.is_router_external]
 
     def create_fields(self) -> list[Field]:
+        self.check_online()
+        return self.bounded(self._create_fields)
+
+    def _create_fields(self) -> list[Field]:
         c = self._c()
         images = sorted((i for i in self._call(lambda: list(c.image.images(status="active")))),
                         key=lambda i: i.name.lower())

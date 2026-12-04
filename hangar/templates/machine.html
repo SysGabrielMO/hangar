@@ -142,7 +142,7 @@
     <details class="fold">
       <summary>Usuario SSH: {{ ov.ssh_user }}</summary>
       <form method="post" action="{{ base_url }}/ssh-user" class="inline-form">
-        <label>Usuario <input name="user" value="{{ ov.ssh_user }}" autocomplete="off" pattern="[a-z_][a-z0-9_.-]{0,31}" required></label>
+        <label>Usuario <input name="user" value="{{ ov.ssh_user }}" autocomplete="off" pattern="[a-z_][a-z0-9_.\-]{0,31}" required></label>
         <button class="btn small">Guardar</button>
       </form>
       <p class="muted small">El de la consola de Hangar y el del comando de arriba. Pon el que crea tu cloud-init (p. ej. el tuyo) si no es el de la imagen.</p>

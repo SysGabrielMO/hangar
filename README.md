@@ -430,8 +430,12 @@ recarga sola hasta que terminan.
 
 No hay pestañas de Rendimiento ni Usuarios para OpenStack: la nube no da el
 consumo de las instancias a usuarios normales. Tampoco cuentan para la RAM de este equipo. La lista se pide a la nube
-como mucho cada 8 s; si no hay conexión con ella (fuera del instituto, sin
-VPN), la portada lo avisa y no vuelve a esperar hasta pasados 30 s.
+como mucho cada 8 s. Si no hay conexión con ella (fuera del instituto, sin
+VPN), **Hangar no se queda esperando**: la portada sale enseguida con lo demás
+y un aviso (la librería de OpenStack tarda unos 40 s en rendirse, así que no se
+espera más de 2,5 s), las páginas de OpenStack avisan como mucho a los 10 s, y
+durante los 30 s siguientes ni lo intentan. En cuanto la nube contesta, sus
+instancias aparecen solas.
 
 ## Discos (KVM)
 

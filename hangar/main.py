@@ -807,7 +807,7 @@ def openstack_topology(request: Request, refresh: bool = False):
         driver._catalog.pop("topology", None)
     topo, error = None, ""
     try:
-        topo = topology.layout(driver.topology())
+        topo = topology.layout(driver.bounded(driver.topology))
     except DriverError as e:
         error = str(e)
     return templates.TemplateResponse(request, "topology.html", {"topo": topo, "error": error})

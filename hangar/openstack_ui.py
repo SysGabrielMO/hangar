@@ -74,7 +74,8 @@ def _page(request: Request, section: str, loader, msg: str, error: str):
         return RedirectResponse("/status#openstack", 303)
     ctx, load_error = {}, ""
     try:
-        ctx = loader(d, d._c())
+        d.check_online()                 # sin conexión: avisar ya, no a los 40 s
+        ctx = d.bounded(lambda: loader(d, d._c()))
     except DriverError as e:
         load_error = str(e)
     return templates.TemplateResponse(request, f"os_{section.replace('-', '_')}.html", {

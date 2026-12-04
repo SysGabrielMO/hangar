@@ -304,3 +304,14 @@ def test_create_restore_and_delete_snapshot(snap_driver):
 
     driver.delete_snapshot(SRV, "antes", lines.append)
     assert called(cloud, "delete_image")
+
+
+def test_pages_answer_at_once_when_the_cloud_is_known_to_be_down(client, os_cloud):
+    import time
+    driver = DRIVERS["openstack"]
+    driver._list_error = (time.monotonic(), "No se puede conectar con OpenStack: ¿hay conexión?")
+    os_cloud.calls.clear()
+    page = client.get("/openstack/volumes").text
+    assert "No se puede conectar con OpenStack" in page
+    assert not os_cloud.calls                                # ni lo intenta
+    assert driver.quota(wait=True) is None
