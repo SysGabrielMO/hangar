@@ -355,6 +355,10 @@ document.addEventListener("click", async (event) => {
     const kind = origin.value.split(":")[0];
     ["cloud_init", "cloud_init_recipes", "cloud_init_user"].forEach((key) => show(key, kind === "image"));
     ["osinfo", "disks", "networks"].forEach((key) => show(key, kind !== "clone"));
+    // Un bloque sin ningún campo a la vista (Cloud-init con una ISO) no se enseña vacío
+    form.querySelectorAll("fieldset.form-block").forEach((block) => {
+      block.hidden = [...block.querySelectorAll(".field")].every((f) => f.hidden);
+    });
   };
   origin.addEventListener("change", update);
   update();
