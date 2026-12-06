@@ -10,6 +10,8 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote
 
@@ -76,6 +78,7 @@ def _page(request: Request, section: str, loader, msg: str, error: str):
     try:
         d.check_online()                 # sin conexión: avisar ya, no a los 40 s
         ctx = d.bounded(lambda: loader(d, d._c()))
+        _prefetch(d, d._c())
     except DriverError as e:
         load_error = str(e)
     return templates.TemplateResponse(request, f"os_{section.replace('-', '_')}.html", {
@@ -91,16 +94,73 @@ def _name(value: str, what: str = "Nombre") -> str:
     return value
 
 
-def _servers(d) -> list:
-    return sorted(d._servers(), key=lambda s: s.name.lower())
-
-
-def _ext_networks(d, c) -> list:
-    return [n for n in d._call(lambda: list(c.network.networks())) if n.is_router_external]
+def _sorted_servers(servers) -> list:
+    return sorted(servers, key=lambda s: s.name.lower())
 
 
 def _call(d, fn, *args, **kwargs):
     return d._call(fn, *args, **kwargs)
+
+
+# Lo que leen las páginas. Se pide todo a la vez (no una petición detrás de otra,
+# que con la VPN son varios segundos) y se guarda un momento: pasar de una sección
+# a otra no vuelve a preguntar a la nube. Cualquier acción desde Hangar lo borra.
+LIST_TTL = 20
+LISTERS = {
+    "networks": lambda c: list(c.network.networks()),
+    "subnets": lambda c: list(c.network.subnets()),
+    "ports": lambda c: list(c.network.ports()),
+    "routers": lambda c: list(c.network.routers()),
+    "floating_ips": lambda c: list(c.network.ips()),
+    "security_groups": lambda c: list(c.network.security_groups()),
+    "security_group_rules": lambda c: list(c.network.security_group_rules()),
+    "volumes": lambda c: list(c.block_storage.volumes(details=True)),
+    "images": lambda c: list(c.image.images()),
+    "keypairs": lambda c: list(c.compute.keypairs()),
+}
+_fetch_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="hangar-os-lists")
+_warm_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hangar-os-warm")
+_live: set[str] = set()      # listas con algo a medias (creándose…): siempre frescas
+
+
+def _lists(d, c, *names: str) -> dict:
+    """Las listas pedidas, a la vez; «servers» sale de la caché del driver."""
+    now, out, missing = time.monotonic(), {}, []
+    for name in names:
+        hit = d._catalog.get("ui:" + name)
+        if hit and now - hit[0] < LIST_TTL:
+            out[name] = hit[1]
+        else:
+            missing.append(name)
+    jobs = {n: _fetch_pool.submit(_call, d, d._servers) if n == "servers"
+            else _fetch_pool.submit(_call, d, LISTERS[n], c) for n in missing}
+    for name, job in jobs.items():
+        out[name] = job.result()
+        if name != "servers" and name not in _live:
+            d._catalog["ui:" + name] = (time.monotonic(), out[name])
+    return out
+
+
+def _keep_live(d, name: str, busy: bool, data: list) -> None:
+    """Mientras algo está cambiando (un volumen creándose…) esa lista no se guarda:
+    la página se recarga sola y tiene que ver el estado nuevo."""
+    if busy:
+        _live.add(name)
+        d._catalog.pop("ui:" + name, None)
+    elif name in _live:
+        _live.discard(name)
+        d._catalog["ui:" + name] = (time.monotonic(), data)
+
+
+def _prefetch(d, c) -> None:
+    """Mientras se mira una sección, se van pidiendo las demás: al pinchar en
+    otra ya está todo y sale al momento."""
+    def warm():
+        try:
+            _lists(d, c, *LISTERS)
+        except Exception:                   # noqa: BLE001 — la página ya avisará
+            pass
+    _warm_pool.submit(warm)
 
 
 # --- Grupos de seguridad -------------------------------------------------------
@@ -124,9 +184,10 @@ def _rule_text(rule) -> dict:
 @router.get("/security-groups")
 def security_groups(request: Request, msg: str = "", error: str = ""):
     def load(d, c):
-        groups = sorted(_call(d, lambda: list(c.network.security_groups())), key=lambda g: g.name)
-        rules = _call(d, lambda: list(c.network.security_group_rules()))
-        servers = _servers(d)
+        L = _lists(d, c, "security_groups", "security_group_rules", "servers")
+        groups = sorted(L["security_groups"], key=lambda g: g.name)
+        rules = L["security_group_rules"]
+        servers = _sorted_servers(L["servers"])
         names = {g.id: g.name for g in groups}
         out = []
         for g in groups:
@@ -223,12 +284,12 @@ def sg_server(group_id: str, server_id: str = Form(""), action: str = Form("add"
 
 # --- IPs flotantes ------------------------------------------------------------------
 
-def _port_choices(d, c) -> list[dict]:
+def _port_choices(L: dict) -> list[dict]:
     """Puertos de instancias a los que se les puede asociar una IP flotante."""
-    servers = {s.id: s.name for s in d._servers()}
-    nets = {n.id: n.name for n in _call(d, lambda: list(c.network.networks()))}
+    servers = {s.id: s.name for s in L["servers"]}
+    nets = {n.id: n.name for n in L["networks"]}
     out = []
-    for p in _call(d, lambda: list(c.network.ports())):
+    for p in L["ports"]:
         if p.device_id in servers and (p.device_owner or "").startswith("compute:"):
             for f in p.fixed_ips or []:
                 if ":" in f.get("ip_address", ""):
@@ -242,11 +303,12 @@ def _port_choices(d, c) -> list[dict]:
 @router.get("/floating-ips")
 def floating_ips(request: Request, msg: str = "", error: str = ""):
     def load(d, c):
-        ips = sorted(_call(d, lambda: list(c.network.ips())), key=lambda i: tuple(
+        L = _lists(d, c, "floating_ips", "servers", "networks", "ports")
+        ips = sorted(L["floating_ips"], key=lambda i: tuple(
             int(x) for x in i.floating_ip_address.split(".")))
-        ports = _port_choices(d, c)
+        ports = _port_choices(L)
         by_port = {p["port"]: p for p in ports}
-        nets = {n.id: n.name for n in _ext_networks(d, c)}
+        nets = {n.id: n.name for n in L["networks"] if n.is_router_external}
         rows = [{"id": i.id, "ip": i.floating_ip_address, "net": nets.get(i.floating_network_id, "?"),
                  "port": i.port_id, "fixed": i.fixed_ip_address,
                  "server": by_port.get(i.port_id, {}).get("server", "") if i.port_id else ""} for i in ips]
@@ -296,8 +358,9 @@ def fip_release(ip_id: str):
 @router.get("/volumes")
 def volumes(request: Request, msg: str = "", error: str = ""):
     def load(d, c):
-        servers = {s.id: s.name for s in d._servers()}
-        vols = sorted(_call(d, lambda: list(c.block_storage.volumes(details=True))),
+        L = _lists(d, c, "volumes", "images", "servers")
+        servers = {s.id: s.name for s in L["servers"]}
+        vols = sorted(L["volumes"],
                       key=lambda v: (v.name or v.id).lower())
         rows = []
         for v in vols:
@@ -306,9 +369,10 @@ def volumes(request: Request, msg: str = "", error: str = ""):
             rows.append({"id": v.id, "name": v.name or v.id[:8], "size": v.size, "status": v.status,
                          "attached": att, "bootable": str(v.is_bootable).lower() == "true",
                          "description": v.description or "", "busy": v.status in BUSY_VOLUME})
-        images = sorted((i for i in _call(d, lambda: list(c.image.images(status="active")))),
-                        key=lambda i: i.name.lower())
-        return {"volumes": rows, "servers": _servers(d), "images": images,
+        images = sorted((i for i in L["images"] if i.status == "active"),
+                        key=lambda i: (i.name or "").lower())
+        _keep_live(d, "volumes", any(r["busy"] for r in rows), L["volumes"])
+        return {"volumes": rows, "servers": _sorted_servers(L["servers"]), "images": images,
                 "busy": any(r["busy"] for r in rows)}
     return _page(request, "volumes", load, msg, error)
 
@@ -379,11 +443,11 @@ def vol_delete(volume_id: str):
 def networks(request: Request, msg: str = "", error: str = ""):
     def load(d, c):
         project = d._c().current_project_id
-        nets = sorted(_call(d, lambda: list(c.network.networks())),
-                      key=lambda n: (not n.is_router_external, n.name.lower()))
-        subnets = _call(d, lambda: list(c.network.subnets()))
-        ports = _call(d, lambda: list(c.network.ports()))
-        servers = {s.id: s.name for s in d._servers()}
+        L = _lists(d, c, "networks", "subnets", "ports", "servers")
+        nets = sorted(L["networks"], key=lambda n: (not n.is_router_external, n.name.lower()))
+        subnets = L["subnets"]
+        ports = L["ports"]
+        servers = {s.id: s.name for s in L["servers"]}
         out = []
         for n in nets:
             subs = [s for s in subnets if s.network_id == n.id]
@@ -472,11 +536,12 @@ def net_delete(network_id: str):
 @router.get("/routers")
 def routers(request: Request, msg: str = "", error: str = ""):
     def load(d, c):
-        nets = {n.id: n for n in _call(d, lambda: list(c.network.networks()))}
-        subnets = {s.id: s for s in _call(d, lambda: list(c.network.subnets()))}
-        ports = _call(d, lambda: list(c.network.ports()))
+        L = _lists(d, c, "networks", "subnets", "ports", "routers")
+        nets = {n.id: n for n in L["networks"]}
+        subnets = {s.id: s for s in L["subnets"]}
+        ports = L["ports"]
         out, attached = [], set()
-        for r in sorted(_call(d, lambda: list(c.network.routers())), key=lambda r: r.name.lower()):
+        for r in sorted(L["routers"], key=lambda r: r.name.lower()):
             gw = r.external_gateway_info or {}
             ifaces = []
             for p in ports:
@@ -566,7 +631,7 @@ def _local_public_keys() -> list[Path]:
 @router.get("/keypairs")
 def keypairs(request: Request, msg: str = "", error: str = ""):
     def load(d, c):
-        keys = sorted(_call(d, lambda: list(c.compute.keypairs())), key=lambda k: k.name.lower())
+        keys = sorted(_lists(d, c, "keypairs")["keypairs"], key=lambda k: k.name.lower())
         return {"keys": keys, "local_keys": [p.name for p in _local_public_keys()]}
     return _page(request, "keypairs", load, msg, error)
 
@@ -624,9 +689,10 @@ def key_delete(name: str):
 def images(request: Request, msg: str = "", error: str = ""):
     def load(d, c):
         project = d._c().current_project_id
-        servers = {s.id: s.name for s in d._servers()}
+        L = _lists(d, c, "images", "servers")
+        servers = {s.id: s.name for s in L["servers"]}
         rows = []
-        for i in _call(d, lambda: list(c.image.images())):
+        for i in L["images"]:
             props = i.properties or {}
             source = image_source(i)
             rows.append({"id": i.id, "name": i.name or i.id[:8], "status": i.status,
@@ -636,7 +702,8 @@ def images(request: Request, msg: str = "", error: str = ""):
                          "snapshot_of": servers.get(source, "") if source else "",
                          "is_snapshot": bool(source) or props.get("image_type") == "snapshot"})
         rows.sort(key=lambda r: (not r["mine"], r["name"].lower()))
-        return {"images": rows, "servers": _servers(d), "busy": any(r["busy"] for r in rows)}
+        _keep_live(d, "images", any(r["busy"] for r in rows), L["images"])
+        return {"images": rows, "servers": _sorted_servers(L["servers"]), "busy": any(r["busy"] for r in rows)}
     return _page(request, "images", load, msg, error)
 
 

@@ -87,6 +87,8 @@ def os_cloud(monkeypatch):
     monkeypatch.setattr(driver, "_servers", lambda: [NS(id=SRV, name="web", status="ACTIVE",
                                                         security_groups=[{"name": "web"}])])
     monkeypatch.setitem(DRIVERS, "openstack", driver)
+    monkeypatch.setattr(openstack_ui, "_prefetch", lambda d, c: None)   # sin hilos sueltos
+    monkeypatch.setattr(openstack_ui, "_live", set())
     return cloud
 
 
@@ -108,6 +110,33 @@ def post(client, path, **data):
 def test_every_page_renders(client, os_cloud, section, text):
     page = client.get(f"/openstack/{section}")
     assert page.status_code == 200 and text in page.text
+
+
+def test_lists_are_reused_between_sections_until_an_action(client, os_cloud):
+    client.get("/openstack/routers")
+    client.get("/openstack/networks")            # redes, subredes y puertos ya estaban
+    assert len(called(os_cloud, "networks")) == 1 and len(called(os_cloud, "ports")) == 1
+    post(client, "/openstack/routers/create", name="nuevo")
+    client.get("/openstack/routers")             # tras una acción se vuelve a preguntar
+    assert len(called(os_cloud, "routers")) == 2
+
+
+def test_busy_volumes_are_always_read_fresh(client, os_cloud, monkeypatch):
+    vol = NS(id="v2", name="nuevo", size=1, status="creating", attachments=[], is_bootable="false", description="")
+    monkeypatch.setitem(os_cloud.block_storage._data, "volumes", [vol])
+    client.get("/openstack/volumes")
+    client.get("/openstack/volumes")
+    assert len(called(os_cloud, "volumes")) == 2
+    vol.status = "available"
+    client.get("/openstack/volumes")
+    client.get("/openstack/volumes")             # ya quieto: vuelve a guardarse
+    assert len(called(os_cloud, "volumes")) == 3
+
+
+def test_prefetch_warms_every_section(os_cloud):
+    d = DRIVERS["openstack"]
+    openstack_ui._lists(d, os_cloud, *openstack_ui.LISTERS)
+    assert all("ui:" + n in d._catalog for n in openstack_ui.LISTERS)
 
 
 def test_pages_without_openstack_go_to_the_guide(client, monkeypatch):
