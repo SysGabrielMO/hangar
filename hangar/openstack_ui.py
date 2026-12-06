@@ -18,6 +18,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
 
+from . import notify
 from .common import templates
 from .drivers import DRIVERS, DriverError
 from .drivers.openstack_driver import image_source
@@ -92,6 +93,31 @@ def _name(value: str, what: str = "Nombre") -> str:
     if not NAME_RE.match(value):
         raise ValueError(f"{what} no válido: letras, números, espacios, '.', '_' o '-'.")
     return value
+
+
+def _watch_volume(d, c, volume_id: str, name: str, doing: str) -> None:
+    """Aviso del escritorio cuando el volumen deja de estar a medias."""
+    def check():
+        v = c.block_storage.get_volume(volume_id)
+        if v.status in BUSY_VOLUME:
+            return None
+        d.invalidate()
+        if v.status.startswith("error"):
+            return f"El volumen «{name}» ha fallado ({doing})", True
+        return f"Volumen «{name}» listo: {doing} ({v.size} GB, {v.status})", False
+    notify.watch(check)
+
+
+def _watch_image(d, c, image_id: str, name: str) -> None:
+    def check():
+        i = c.image.get_image(image_id)
+        if i.status in BUSY_IMAGE:
+            return None
+        d.invalidate()
+        if i.status != "active":
+            return f"La imagen «{name}» ha fallado ({i.status})", True
+        return f"Imagen «{name}» lista ({(i.size or 0) / 2**30:.1f} GiB)", False
+    notify.watch(check)
 
 
 def _sorted_servers(servers) -> list:
@@ -388,7 +414,8 @@ def vol_create(name: str = Form(""), size: str = Form("1"), image_id: str = Form
         attrs = {"name": n, "size": gb, "description": description.strip()}
         if image_id:
             attrs["image_id"] = image_id
-        _call(d, c.block_storage.create_volume, **attrs)
+        v = _call(d, c.block_storage.create_volume, **attrs)
+        _watch_volume(d, c, v.id, n, "creado")
         return f"Creando el volumen «{n}» de {gb} GB…"
     return _do("volumes", act, "")
 
@@ -422,6 +449,7 @@ def vol_extend(volume_id: str, size: str = Form("")):
         if gb <= v.size:
             raise ValueError(f"El tamaño nuevo tiene que ser mayor que {v.size} GB.")
         _call(d, c.block_storage.extend_volume, v, gb)
+        _watch_volume(d, c, v.id, v.name or v.id[:8], f"ampliado a {gb} GB")
         return f"Ampliando «{v.name or v.id[:8]}» a {gb} GB. Dentro, amplía también la partición."
     return _do("volumes", act, "")
 
@@ -712,7 +740,8 @@ def image_snapshot(server_id: str = Form(""), name: str = Form("")):
     def act(d, c):
         s = _call(d, c.compute.get_server, server_id)
         n = _name(name)
-        _call(d, c.compute.create_server_image, s, n)
+        image = _call(d, c.compute.create_server_image, s, n)
+        _watch_image(d, c, getattr(image, "id", image), n)
         return f"Creando la imagen «{n}» de {s.name}… tarda unos minutos."
     return _do("images", act, "")
 

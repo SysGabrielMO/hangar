@@ -34,7 +34,7 @@ class Field:
     key: str
     label: str
     value: str
-    type: str = "text"        # "text" | "number" | "select" | "checkbox" | "textarea"
+    type: str = "text"        # "text" | "number" | "select" | "checkbox" | "checkboxes" | "textarea"
     help: str = ""
     options: list[tuple[str, str]] = field(default_factory=list)  # (valor, texto)
     suggestions: list[str] = field(default_factory=list)          # autocompletar en "text"

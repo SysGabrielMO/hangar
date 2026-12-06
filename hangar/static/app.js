@@ -353,11 +353,47 @@ document.addEventListener("click", async (event) => {
   };
   const update = () => {
     const kind = origin.value.split(":")[0];
-    show("cloud_init", kind === "image");
+    ["cloud_init", "cloud_init_recipes", "cloud_init_user"].forEach((key) => show(key, kind === "image"));
     ["osinfo", "disks", "networks"].forEach((key) => show(key, kind !== "clone"));
   };
   origin.addEventListener("change", update);
   update();
+})();
+
+// Recetas de cloud-init: al marcarlas, Hangar escribe el YAML en el cuadro (se
+// puede retocar). Si ya has escrito algo a mano, no se pisa.
+(() => {
+  const form = document.getElementById("new-machine-form");
+  const box = form?.querySelector("#f-cloud_init");
+  const recipes = form ? [...form.querySelectorAll('input[name="cloud_init_recipes"]')] : [];
+  if (!box || !recipes.length) return;
+  const user = form.querySelector("#f-cloud_init_user");
+  const userField = form.querySelector('[data-field="cloud_init_user"]');
+  const image = form.querySelector("#f-image") || form.querySelector("#f-origin");
+  const name = form.querySelector("#f-name");
+  let written = box.value;                    // lo último que puso Hangar
+  let timer = 0, asked = 0;
+  const refresh = async () => {
+    const mine = ++asked;                     // si se marcan dos seguidas, vale la última
+    const marked = recipes.filter((r) => r.checked).map((r) => r.value);
+    if (userField) userField.hidden = !marked.includes("user");
+    if (box.value.trim() && box.value !== written) return;   // editado a mano
+    const query = new URLSearchParams({ image: image?.value || "", user: user?.value || "",
+                                        name: name?.value || "" });
+    marked.forEach((r) => query.append("recipe", r));
+    try {
+      const response = await fetch(`/api/cloud-init?${query}`);
+      const data = await response.json();
+      if (!response.ok) return toast(data.error || "No se pudo escribir el cloud-init", true);
+      if (mine !== asked || (box.value.trim() && box.value !== written)) return;
+      box.value = written = data.text;
+    } catch { /* sin conexión con Hangar: se generará al crear */ }
+  };
+  const later = () => { clearTimeout(timer); timer = setTimeout(refresh, 300); };
+  recipes.forEach((r) => r.addEventListener("change", refresh));
+  [user, name].forEach((input) => input?.addEventListener("input", later));
+  image?.addEventListener("change", refresh);
+  if (userField) userField.hidden = !recipes.some((r) => r.checked && r.value === "user");
 })();
 
 // --- Estado del host (barra lateral) y portada en vivo -------------------

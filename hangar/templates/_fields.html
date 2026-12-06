@@ -4,6 +4,16 @@
 <div class="field {{ f.type }}" data-field="{{ f.key }}">
   {% if f.type == "checkbox" %}
   <label><input type="checkbox" name="{{ f.key }}" value="1" {% if f.value %}checked{% endif %}> {{ f.label }}</label>
+  {% elif f.type == "checkboxes" %}
+  {# Varios a la vez: llegan separados por comas, como si se hubieran escrito #}
+  <span class="field-label">{{ f.label }}</span>
+  {% set marked = f.value.split(",") %}
+  <div class="checks">
+    {% for value, text in f.options %}
+    <label class="check"><input type="checkbox" name="{{ f.key }}" value="{{ value }}"
+           {% if value in marked %}checked{% endif %}> {{ text }}</label>
+    {% endfor %}
+  </div>
   {% else %}
   <label for="f-{{ f.key }}">{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
   {% if f.type == "select" %}

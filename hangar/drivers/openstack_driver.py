@@ -22,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
 
+from .. import cloudinit
 from .base import (DeletePlan, Driver, DriverError, Field, Interface, Machine, Snapshot, Usage,
                    User, human_bytes)
 
@@ -64,6 +65,64 @@ def image_source(image) -> str | None:
     """Instancia de la que se hizo una imagen (snapshot). Según la nube viene como
     campo propio de la imagen o entre sus propiedades."""
     return getattr(image, "instance_uuid", None) or (image.properties or {}).get("instance_uuid")
+
+
+def _opens(group_id: str, rules) -> str:
+    """Lo que deja entrar un grupo de seguridad, en corto: «SSH (22), 80, ping»."""
+    out = []
+    for r in rules:
+        if r.security_group_id != group_id or r.direction != "ingress" or r.ether_type != "IPv4":
+            continue
+        if r.remote_group_id and not r.remote_ip_prefix:
+            out.append("todo desde su grupo")
+        elif r.protocol in (None, "", "any"):
+            out.append("todo")
+        elif r.protocol == "icmp":
+            out.append("ping")
+        elif r.port_range_min is None:
+            out.append(f"todo el {r.protocol.upper()}")
+        elif r.port_range_min == r.port_range_max:
+            out.append("SSH (22)" if r.port_range_min == 22 and r.protocol == "tcp"
+                       else str(r.port_range_min))
+        else:
+            out.append(f"{r.port_range_min}-{r.port_range_max}")
+    return ", ".join(dict.fromkeys(out)) or "no deja entrar nada"
+
+
+def _lets_ssh_in(group_ids: list[str], rules) -> bool:
+    for r in rules:
+        if r.security_group_id not in group_ids or r.direction != "ingress":
+            continue
+        if r.remote_group_id and not r.remote_ip_prefix:
+            continue
+        if r.protocol in (None, "", "any"):
+            return True
+        if r.protocol == "tcp" and (r.port_range_min is None
+                                    or r.port_range_min <= 22 <= (r.port_range_max or 65535)):
+            return True
+    return False
+
+
+def key_file(key_name: str | None) -> Path | None:
+    """La privada que Hangar guardó al crear ese par (~/.ssh/<par>.pem), si está."""
+    if not key_name:
+        return None
+    path = Path.home() / ".ssh" / f"{key_name}.pem"
+    return path if path.is_file() else None
+
+
+def save_new_keypair(c, call, name: str) -> Path:
+    """Crea el par en OpenStack y guarda la privada en ~/.ssh/<nombre>.pem (0600):
+    OpenStack solo la da una vez."""
+    target = Path.home() / ".ssh" / f"{name}.pem"
+    if target.exists():
+        raise DriverError(f"Ya tienes un fichero {target}: elige otro nombre.")
+    key = call(c.compute.create_keypair, name=name)
+    target.parent.mkdir(mode=0o700, exist_ok=True)
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(key.private_key)
+    return target
 
 
 def available() -> bool:
@@ -522,7 +581,16 @@ class OpenStackDriver(Driver):
     def ssh_hint(self, m: Machine) -> str:
         """Comando SSH para copiar: usuario e IP flotante."""
         ip = self._floating(m)
-        return f"ssh {self.ssh_user(m)}@{ip}" if ip else ""
+        if not ip:
+            return ""
+        key = self._key_file_of(m.id)
+        return f"ssh {'-i ' + str(key) + ' ' if key else ''}{self.ssh_user(m)}@{ip}"
+
+    def _key_file_of(self, machine_id: str) -> Path | None:
+        try:
+            return key_file(getattr(self._server(machine_id), "key_name", None))
+        except DriverError:
+            return None
 
     def console_command(self, machine_id: str) -> list[str]:
         """Terminal de Hangar = SSH a la IP flotante. Cada instancia tiene su propio
@@ -540,7 +608,9 @@ class OpenStackDriver(Driver):
         known.parent.mkdir(parents=True, exist_ok=True)
         return ["ssh", "-o", "StrictHostKeyChecking=accept-new",
                 "-o", f"UserKnownHostsFile={known}", "-o", "ConnectTimeout=10",
-                "-o", "ServerAliveInterval=30", f"{self.ssh_user(m)}@{ip}"]
+                "-o", "ServerAliveInterval=30",
+                *(["-i", str(key)] if (key := self._key_file_of(m.id)) else []),
+                f"{self.ssh_user(m)}@{ip}"]
 
     # --- Lo que OpenStack no da ----------------------------------------------
 
@@ -631,7 +701,10 @@ class OpenStackDriver(Driver):
         flavors = self._flavors()
         nets = self._networks()
         internal = [n for n in nets if not n.is_router_external]
-        groups = sorted({g.name for g in self._call(lambda: list(c.network.security_groups()))})
+        sg_list = self._call(lambda: list(c.network.security_groups()))
+        rules = self._call(lambda: list(c.network.security_group_rules()))
+        groups = sorted({g.name for g in sg_list})
+        opens = {g.name: _opens(g.id, rules) for g in sg_list}
         keys = [k.name for k in self._call(lambda: list(c.compute.keypairs()))]
         free = [ip.floating_ip_address for ip in self._call(lambda: list(c.network.ips()))
                 if not ip.port_id]
@@ -666,11 +739,19 @@ class OpenStackDriver(Driver):
                   help="Para entrar desde fuera (ssh). Al borrar la instancia se puede liberar."),
             Field("security_groups", "Grupos de seguridad",
                   "default" if "default" in groups else (groups[0] if groups else ""),
-                  suggestions=groups, help="Uno o varios separados por comas: "
-                                           + ", ".join(groups)),
-            Field("keypair", "Par de claves SSH", keys[0] if keys else "", "select",
-                  options=[(k, k) for k in keys] + [("", "(ninguna)")]),
-            Field("cloud_init_template", "Plantilla cloud-init", "", "select",
+                  "checkboxes", options=[(g, f"{g} — {opens[g]}") for g in groups],
+                  help="Lo que deja entrar cada uno. Para entrar por SSH, alguno tiene que "
+                       "abrir el 22."),
+            Field("keypair", "Par de claves SSH", keys[0] if keys else "new", "select",
+                  options=[(k, k) for k in keys]
+                  + [("new", "Crear una nueva (se guarda en ~/.ssh/<nombre>.pem)"), ("", "(ninguna)")]),
+            Field("cloud_init_recipes", "Qué quieres que haga al arrancar", "", "checkboxes",
+                  options=cloudinit.recipe_options(),
+                  help="Hangar escribe el cloud-init de abajo con lo que marques; "
+                       "puedes retocarlo antes de crear."),
+            Field("cloud_init_user", "Tu usuario", cloudinit.default_user(),
+                  help=cloudinit.user_help()),
+            Field("cloud_init_template", "O una plantilla tuya", "", "select",
                   options=[("", "(ninguna)")] + [(t, t) for t in templates],
                   help=f"Ficheros .yaml de {CLOUDINIT_DIR}. Si escribes algo abajo, se usa "
                        "eso en lugar de la plantilla."),
@@ -688,6 +769,14 @@ class OpenStackDriver(Driver):
             if template not in self._cloudinit_templates():
                 raise DriverError(f"No existe la plantilla «{template}» en {CLOUDINIT_DIR}.")
             text, source = (CLOUDINIT_DIR / template).read_text(encoding="utf-8"), template
+        recipes = [r for r in values.get("cloud_init_recipes", "").split(",") if r]
+        if not text and recipes:          # sin JavaScript el YAML no se ha rellenado
+            try:
+                text = cloudinit.build(recipes, values.get("image", ""),
+                                       values.get("cloud_init_user", ""), name)
+            except ValueError as e:
+                raise DriverError(str(e)) from e
+            source = "recetas de Hangar"
         if not text:
             return "", ""
         if not text.lstrip().startswith(("#cloud-config", "#!")):
@@ -727,12 +816,25 @@ class OpenStackDriver(Driver):
         network = next((n for n in self._networks() if n.name == values.get("network")), None)
         if network is None:
             raise DriverError("Elige una red.")
-        groups = [g.strip() for g in values.get("security_groups", "").split(",") if g.strip()]
-        known = {g.name for g in self._call(lambda: list(c.network.security_groups()))}
+        groups = list(dict.fromkeys(g.strip() for g in values.get("security_groups", "").split(",")
+                                    if g.strip()))
+        known = {g.name: g.id for g in self._call(lambda: list(c.network.security_groups()))}
         if unknown := [g for g in groups if g not in known]:
             raise DriverError(f"No existe el grupo de seguridad «{unknown[0]}».")
         keypair = values.get("keypair", "").strip()
+        new_key = ""
+        if keypair == "new":
+            new_key = f"{name}-key"
+            if any(k.name == new_key for k in self._call(lambda: list(c.compute.keypairs()))):
+                raise DriverError(f"Ya hay un par de claves «{new_key}»: elígelo en la lista.")
+            if (Path.home() / ".ssh" / f"{new_key}.pem").exists():
+                raise DriverError(f"Ya tienes ~/.ssh/{new_key}.pem: bórralo o elige otro par.")
+            keypair = new_key
         fip = values.get("floating_ip", "").strip()
+        ssh_open = True
+        if fip:
+            rules = self._call(lambda: list(c.network.security_group_rules()))
+            ssh_open = _lets_ssh_in([known[g] for g in groups], rules)
         user_data, source = self._user_data(values, name)
 
         # Cuota: mejor avisar ahora que dejar la instancia en ERROR
@@ -755,8 +857,8 @@ class OpenStackDriver(Driver):
         return {"name": name, "image_id": image.id, "image": image.name,
                 "flavor_id": flavor.id, "flavor": flavor.name, "volume_size": volume_size,
                 "network_id": network.id, "network": network.name, "groups": groups,
-                "keypair": keypair, "floating_ip": fip, "user_data": user_data,
-                "user_data_source": source}
+                "keypair": keypair, "new_key": new_key, "ssh_open": ssh_open,
+                "floating_ip": fip, "user_data": user_data, "user_data_source": source}
 
     def create(self, spec: dict, log) -> str:
         c = self._c()
@@ -765,6 +867,12 @@ class OpenStackDriver(Driver):
             log(f"Arranca desde un volumen de {spec['volume_size']} GB.")
         if spec["user_data_source"]:
             log(f"Cloud-init: {spec['user_data_source']}.")
+        if spec.get("new_key"):
+            path = save_new_keypair(c, self._call, spec["new_key"])
+            log(f"Par de claves «{spec['new_key']}» creado; la privada está en {path}.")
+        if not spec.get("ssh_open", True):
+            log("Ojo: ninguno de los grupos de seguridad abre el puerto 22, así que no "
+                "podrás entrar por SSH hasta que añadas esa regla (Grupos de seguridad).")
         kwargs = {"name": spec["name"], "flavor_id": spec["flavor_id"],
                   "networks": [{"uuid": spec["network_id"]}]}
         if spec["volume_size"]:
@@ -817,7 +925,11 @@ class OpenStackDriver(Driver):
                     found = re.search(r"(?m)^users:\s*\n(?:.*\n)*?\s*-\s*name:\s*(\S+)",
                                       spec["user_data"])
                     user = found.group(1) if found else user
-                log(f"Conéctate con: ssh {user}@{ip}  (cloud-init puede tardar un poco)")
+                key = key_file(spec["keypair"])
+                from .. import db
+                db.set_setting(self.kind, server.id, "ssh_user", user)
+                log(f"Conéctate con: ssh {'-i ' + str(key) + ' ' if key else ''}{user}@{ip}  "
+                    "(cloud-init puede tardar un poco)")
             except DriverError as e:
                 log(f"La instancia está creada, pero no se pudo asociar la IP flotante: {e}")
         self._forget()

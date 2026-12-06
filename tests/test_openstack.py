@@ -62,6 +62,10 @@ class FakeCloud:
             def keypairs(self):
                 return [NS(name="gabriel")]
 
+            def create_keypair(self, name):
+                cloud.calls.append(("keypair", name))
+                return NS(name=name, private_key="PRIVADA")
+
             def get_limits(self):
                 return NS(absolute=cloud.limits)
 
@@ -96,7 +100,15 @@ class FakeCloud:
                 return nets
 
             def security_groups(self):
-                return [NS(name="default"), NS(name="web")]
+                return [NS(id="sg-default", name="default"), NS(id="sg-web", name="web")]
+
+            def security_group_rules(self):
+                return [NS(security_group_id="sg-default", direction="ingress", ether_type="IPv4",
+                           protocol="tcp", port_range_min=22, port_range_max=22,
+                           remote_ip_prefix="0.0.0.0/0", remote_group_id=None),
+                        NS(security_group_id="sg-web", direction="ingress", ether_type="IPv4",
+                           protocol="tcp", port_range_min=80, port_range_max=80,
+                           remote_ip_prefix="0.0.0.0/0", remote_group_id=None)]
 
             def ips(self, port_id=None):
                 return [f for f in cloud.fips if port_id is None or f.port_id == port_id]
@@ -237,6 +249,48 @@ def test_create_boots_from_volume_and_attaches_a_new_floating_ip(cloud):
     assert ("fip", "172.22.201.1", "port-1") in fake.calls
     assert new_id == "11111111-2222-3333-4444-555555555555"
     assert any("ssh debian@172.22.201.1" in line for line in lines)
+
+
+def test_create_can_make_a_new_keypair_and_warns_when_ssh_is_closed(cloud, tmp_path, monkeypatch):
+    driver, fake = cloud
+    monkeypatch.setattr(openstack_driver.Path, "home", lambda: tmp_path)
+    spec = driver.prepare_create({"name": "nueva", "image": "Debian 13 Trixie", "flavor": "m1.normal",
+                                  "network": "Red de prueba", "security_groups": "web",
+                                  "keypair": "new", "floating_ip": "new"})
+    assert spec["keypair"] == "nueva-key" and spec["ssh_open"] is False
+    lines = []
+    driver.create(spec, lines.append)
+    pem = tmp_path / ".ssh" / "nueva-key.pem"
+    assert ("keypair", "nueva-key") in fake.calls and pem.read_text() == "PRIVADA"
+    assert oct(pem.stat().st_mode & 0o777) == "0o600"
+    assert fake.calls[1][1]["key_name"] == "nueva-key"
+    assert any("puerto 22" in line for line in lines)
+    assert any(f"ssh -i {pem} debian@172.22.201.1" in line for line in lines)
+    # Con un grupo que abre el 22 no hay aviso; y el par no se pisa si ya existe el fichero
+    spec = driver.prepare_create({"name": "otra", "image": "Debian 13 Trixie", "flavor": "m1.normal",
+                                  "network": "Red de prueba", "security_groups": "web,default",
+                                  "floating_ip": "new"})
+    assert spec["ssh_open"] is True
+    (tmp_path / ".ssh" / "otra-key.pem").write_text("x")
+    with pytest.raises(DriverError, match="otra-key.pem"):
+        driver.prepare_create({"name": "otra", "image": "Debian 13 Trixie", "flavor": "m1.normal",
+                               "network": "Red de prueba", "keypair": "new"})
+
+
+def test_create_fields_show_what_each_group_opens(cloud):
+    driver, _ = cloud
+    fields = {f.key: f for f in driver._create_fields()}
+    assert fields["security_groups"].type == "checkboxes"
+    assert ("default", "default — SSH (22)") in fields["security_groups"].options
+    assert ("web", "web — 80") in fields["security_groups"].options
+    assert ("new", "Crear una nueva (se guarda en ~/.ssh/<nombre>.pem)") in fields["keypair"].options
+
+
+def test_recipes_become_cloud_init_without_javascript(cloud):
+    driver, _ = cloud
+    text, source = driver._user_data({"cloud_init_recipes": "apache,update", "image": "Rocky Linux 9"},
+                                     "srv")
+    assert source == "recetas de Hangar" and "  - httpd" in text and "package_upgrade: true" in text
 
 
 def test_create_reports_an_error_build(cloud):

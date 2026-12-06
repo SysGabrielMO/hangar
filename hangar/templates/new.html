@@ -49,7 +49,8 @@
 <form class="card edit-form" method="post" action="/new/{{ kind }}" id="new-machine-form" data-kind="{{ kind }}">
   {# Los campos, agrupados en bloques; los que no estén en ninguno van a «Otras opciones» #}
   {% set blocks = {
-    "kvm": [("Lo básico", "server", ["name", "origin", "cloud_init", "osinfo"]),
+    "kvm": [("Lo básico", "server", ["name", "origin", "osinfo"]),
+            ("Cloud-init", "note", ["cloud_init_recipes", "cloud_init_user", "cloud_init"]),
             ("Recursos", "cpu", ["vcpus", "memory_mib", "disks"])],
     "lxc": [("Lo básico", "server", ["name", "image"]),
             ("Recursos", "cpu", ["cpuset", "memory_mib"]),
@@ -61,7 +62,8 @@
                ("Arranque", "power", ["restart", "start"])],
     "openstack": [("Lo básico", "server", ["name", "image", "flavor", "volume_size"]),
                   ("Red y acceso", "network", ["network", "floating_ip", "security_groups", "keypair"]),
-                  ("Cloud-init", "note", ["cloud_init_template", "cloud_init", "fix_hostname"])],
+                  ("Cloud-init", "note", ["cloud_init_recipes", "cloud_init_user", "cloud_init_template",
+                                          "cloud_init", "fix_hostname"])],
   }.get(kind, []) %}
   {% set placed = [] %}
   {% for title, block_icon, keys in blocks %}

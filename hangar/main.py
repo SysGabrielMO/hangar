@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import console, db, health, jobs, metrics, modules, networks, openstack_ui, topology, version
+from . import cloudinit, console, db, health, jobs, metrics, modules, networks, openstack_ui, topology, version
 from .common import (ACCESS_TOKEN, BASE, NO_MODULE, SETTINGS_SECTIONS, TOKEN_COOKIE, back,
                      driver_or_404, find_machine, host_allowed, host_stats, invalidate_list,
                      list_all, machine_name, pop_notices, push_notice, safe_next, same_origin,
@@ -259,6 +259,25 @@ def _render_new(request: Request, kind: str, values: dict[str, str] | None = Non
     }, status_code=status_code)
 
 
+def _form_values(form) -> dict[str, str]:
+    """El formulario como dict; las casillas múltiples, unidas por comas."""
+    values: dict[str, list[str]] = {}
+    for key, value in form.multi_items():
+        values.setdefault(key, []).append(str(value))
+    return {k: ",".join(v) for k, v in values.items()}
+
+
+@app.get("/api/cloud-init")
+def cloud_init_preview(request: Request, image: str = "", user: str = "", name: str = ""):
+    """El YAML de las recetas marcadas, para enseñarlo (y poder retocarlo) en el formulario."""
+    recipes = request.query_params.getlist("recipe")
+    try:
+        text = cloudinit.build(recipes, image=image, user=user, hostname=name.strip())
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    return {"text": text}
+
+
 @app.get("/new/{kind}")
 def new_form(request: Request, kind: str):
     return _render_new(request, kind)
@@ -267,7 +286,7 @@ def new_form(request: Request, kind: str):
 @app.post("/new/{kind}")
 async def new_submit(request: Request, kind: str):
     driver = driver_or_404(kind)
-    values = {k: str(v) for k, v in (await request.form()).items()}
+    values = _form_values(await request.form())
     try:
         spec = driver.prepare_create(values)
     except DriverError as e:

@@ -177,6 +177,10 @@ límite no reserva una cantidad concreta y no entra en la cuenta.
 - Arrancar, apagar o reiniciar no deja la página esperando: si la acción tarda
   (apagar un contenedor son 10 s o más) sigue en segundo plano, y la portada y
   la ficha se actualizan solas cuando termina. Si acaba mal, sale un aviso.
+- **Avisos del escritorio**: cuando termina algo largo (crear una máquina, un
+  snapshot, un volumen o una imagen de OpenStack, ampliar un volumen…) sale
+  una notificación del sistema, así no tienes que estar mirando la página.
+  Usa `notify-send` (paquete `libnotify-bin`); `HANGAR_NOTIFY=0` los apaga.
 - Las consultas a LXC (que pasan por `sudo`) se agrupan y se reutilizan, y la
   página Redes pregunta una vez por tecnología en lugar de una por máquina.
 - CSS, JavaScript e iconos llevan su versión en la URL y el navegador no los
@@ -372,12 +376,22 @@ ninguno, Hangar funciona igual y simplemente no enseña OpenStack
 
 - **Crear** (*Nueva máquina → OpenStack*), lo mismo que `crear-vm-op.sh`:
   imagen, flavor (con los `vol.*` pide el tamaño del volumen de arranque),
-  red, IP flotante (una libre del proyecto o una nueva), grupos de seguridad,
-  par de claves y cloud-init, que puede ser una plantilla de `~/cloudinit`
-  (o de `HANGAR_CLOUDINIT_DIR`) o uno escrito en el momento. Si lo marcas,
-  cambia el `hostname:` (y el `fqdn:`) del cloud-init por el nombre de la
-  instancia, sin tocar el fichero original. Antes de pedirla comprueba la
-  cuota del proyecto. Al terminar dice con qué `ssh` entrar.
+  red, IP flotante (una libre del proyecto o una nueva), grupos de seguridad
+  (con casillas, y al lado lo que deja entrar cada uno; si ninguno abre el 22
+  te avisa de que no podrás entrar por SSH), par de claves (o **crear uno
+  nuevo** en ese momento: la privada se guarda en `~/.ssh/<nombre>.pem`) y
+  cloud-init. Antes de pedirla comprueba la cuota del proyecto. Al terminar
+  dice con qué `ssh` entrar (con `-i` si la clave es una de las que guardó
+  Hangar), y la terminal de Hangar ya entra con ese usuario y esa clave.
+- **Cloud-init con recetas** (también al crear una VM KVM desde una imagen
+  qcow2): marcas lo que quieres (actualizar el sistema, tu usuario con tu
+  clave SSH y sudo, herramientas de red, Apache, Nginx, PHP, MariaDB, Docker,
+  hora de Madrid) y Hangar escribe el YAML en el cuadro, donde lo puedes
+  retocar. Los paquetes cambian solos entre Debian/Ubuntu y Rocky/Fedora.
+  También vale una plantilla tuya de `~/cloudinit` (o de
+  `HANGAR_CLOUDINIT_DIR`) o uno escrito a mano. Si lo marcas, cambia el
+  `hostname:` (y el `fqdn:`) por el nombre de la instancia, sin tocar el
+  fichero original.
 - **Borrar** (Ajustes → Borrar), lo mismo que `borrar-vm-op.sh`: libera las
   IPs flotantes (o solo las desasocia, si desmarcas la casilla) y, si quieres,
   borra también los volúmenes. Se puede borrar encendida y va en segundo plano.

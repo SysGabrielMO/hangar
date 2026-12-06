@@ -236,6 +236,10 @@ label { font-weight: 600; font-size: 14px; }
 .field { display: flex; flex-direction: column; gap: 5px; }
 .field > small { line-height: 1.4; }
 .field.checkbox label, label.checkbox { display: flex; align-items: center; gap: 8px; font-weight: 500; cursor: pointer; }
+.field-label { font-weight: 600; font-size: 14px; }
+.field .checks { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); }
+.field .check { display: flex; align-items: center; gap: 8px; font-weight: 500; cursor: pointer; }
 .edit-form { max-width: 640px; display: flex; flex-direction: column; gap: 16px; }
 .edit-form input[type=number] { max-width: 180px; }
 /* Formulario de alta en bloques */

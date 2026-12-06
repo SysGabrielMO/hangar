@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from . import notify
 from .common import invalidate_list
 from .drivers import DriverError
 
@@ -43,6 +44,7 @@ class Job:
 JOBS: dict[str, Job] = {}
 MAX_JOBS = 50                     # las más antiguas ya terminadas se olvidan
 RECENT_SECONDS = 15 * 60
+NOTIFY_AFTER = 8                  # solo avisa de las tareas que han tardado (las rápidas ya las ves)
 
 
 def recent(limit: int = 5) -> list[Job]:
@@ -63,6 +65,7 @@ def submit(kind: str, title: str, fn: Callable[[Log], str], tab: str = "info",
         del JOBS[old_id]
 
     def run():
+        begun = time.monotonic()
         try:
             job.result_id = fn(job.log) or ""
             job.status = "done"
@@ -73,6 +76,11 @@ def submit(kind: str, title: str, fn: Callable[[Log], str], tab: str = "info",
         finally:
             job.finished_at = time.time()
             invalidate_list()         # la tarea ha cambiado algo: que se vuelva a listar
+            if time.monotonic() - begun >= NOTIFY_AFTER and job.after != "restart":
+                if job.status == "done":
+                    notify.send(f"Hecho: {job.title}", job.lines[-1] if job.lines else "")
+                else:
+                    notify.send(f"Falló: {job.title}", job.error, error=True)
 
     threading.Thread(target=run, daemon=True).start()
     return job

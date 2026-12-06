@@ -19,6 +19,7 @@ from pathlib import Path
 
 import libvirt
 
+from .. import cloudinit
 from .base import (SNAPSHOT_NAME_RE, DeletePlan, Disk, Driver, DriverError, Field, Interface,
                    Machine, Snapshot, Usage, User, check_name, host_bridges, human_bytes,
                    parse_ip_request, parse_number, parse_passwd, run_streaming)
@@ -886,6 +887,12 @@ class KvmDriver(Driver):
                   help="Instalar desde una ISO, arrancar una imagen qcow2 (cloud) o clonar "
                        "una VM existente (debe estar apagada). Al clonar se conservan sus "
                        "discos y redes."),
+            Field("cloud_init_recipes", "Qué quieres que haga al arrancar (imagen qcow2)", "",
+                  "checkboxes", options=cloudinit.recipe_options(),
+                  help="Hangar escribe el cloud-init de abajo con lo que marques; "
+                       "puedes retocarlo antes de crear."),
+            Field("cloud_init_user", "Tu usuario", cloudinit.default_user(),
+                  help=cloudinit.user_help()),
             Field("cloud_init", "Cloud-init (YAML)", "", "textarea", rows=12,
                   placeholder="#cloud-config\nusers:\n  - name: usuario\n    ssh_authorized_keys:\n      - ssh-ed25519 AAAA...\n",
                   help="Pega aquí el cloud-config (se le añade #cloud-config si falta). "
@@ -932,6 +939,13 @@ class KvmDriver(Driver):
                 spec["disks"] = _parse_disks(values.get("disks", ""), pools, default_pool)
                 spec["networks"] = _parse_networks(values.get("networks", ""), networks, bridges)
                 spec["cloud_init"] = values.get("cloud_init", "").strip()
+                recipes = [r for r in values.get("cloud_init_recipes", "").split(",") if r]
+                if not spec["cloud_init"] and recipes:   # sin JavaScript no se rellenó
+                    try:
+                        spec["cloud_init"] = cloudinit.build(
+                            recipes, target, values.get("cloud_init_user", ""), spec["name"])
+                    except ValueError as e:
+                        raise DriverError(str(e)) from e
             elif kind == "clone" and target in existing:
                 if conn.lookupByName(target).isActive():
                     raise DriverError(f"Apaga «{target}» antes de clonarla.")
