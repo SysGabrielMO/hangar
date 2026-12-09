@@ -110,6 +110,22 @@
     </div>
   </form>
 </dialog>
+{# Al abrir Hangar: si hay una versión nueva en GitHub, se ofrece actualizar aquí mismo #}
+<dialog class="modal update-dialog" id="update-dialog" aria-labelledby="update-title">
+  <form method="post" action="/status/update">
+    <div class="modal-body">
+      <h3 id="update-title">Hay una versión nueva de Hangar</h3>
+      <p class="muted js-news-intro">Se baja de GitHub y Hangar se reinicia solo; tus máquinas no se tocan.</p>
+      <ul class="update-news js-news" hidden></ul>
+      <p class="muted js-news-branch" hidden>Estás en otra rama que no es main: actualiza desde
+        <a href="/status#version">Estado</a>.</p>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" type="button" value="later" id="update-later">Ahora no</button>
+      <button class="btn primary" type="submit" id="update-now">Actualizar ahora</button>
+    </div>
+  </form>
+</dialog>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <script src="{{ static('app.js') }}"></script>
 {% block scripts %}{% endblock %}

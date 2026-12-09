@@ -417,6 +417,34 @@ def api_version(refresh: bool = False):
     return remote_version(force=refresh)
 
 
+_news_cache: tuple[str, list[str]] = ("", [])
+
+
+def incoming_changes(remote: str) -> list[str]:
+    """Qué trae la versión nueva: los títulos de los commits que te faltan. Baja
+    los commits (git fetch) pero no toca tus ficheros; eso lo hace Actualizar."""
+    global _news_cache
+    if _news_cache[0] == remote:
+        return _news_cache[1]
+    code, _ = _git("fetch", "--quiet", OFFICIAL_URL, "main", timeout=30)
+    if code != 0:
+        return []
+    code, out = _git("log", "--no-merges", "--format=%s", "-n", "12", "HEAD..FETCH_HEAD")
+    changes = [line for line in out.splitlines() if line.strip()] if code == 0 else []
+    _news_cache = (remote, changes)
+    return changes
+
+
+@router.get("/api/version/news")
+def api_version_news():
+    """Para la ventana que sale al abrir Hangar si hay versión nueva."""
+    data = dict(remote_version())
+    if data.get("state") == "behind":
+        data["changes"] = incoming_changes(data.get("remote", ""))
+        data["can_update"] = local_version().get("branch") == "main"
+    return data
+
+
 @router.get("/status/backup.db")
 def backup():
     stamp = datetime.now().strftime("%Y%m%d-%H%M")

@@ -95,6 +95,41 @@ function showUpdateBanner(state) {
   banner.querySelector(".js-restart").hidden = state.full || !state.can_restart;
 }
 
+// Al abrir Hangar, una vez por sesión: si en GitHub hay una versión más nueva,
+// sale una ventana con lo que trae y el botón de actualizar. «Ahora no» la
+// deja tranquila hasta la próxima vez que abras Hangar.
+(() => {
+  const dialog = document.getElementById("update-dialog");
+  if (!dialog || typeof dialog.showModal !== "function") return;
+  if (sessionStorage.getItem("hangar-update-asked") || location.pathname.startsWith("/jobs/")) return;
+  setTimeout(async () => {
+    let data;
+    try {
+      const response = await fetch("/api/version/news", { cache: "no-store" });
+      if (!response.ok) return;
+      data = await response.json();
+    } catch (error) {
+      return;                                 // sin Internet: ya preguntará otra vez
+    }
+    if (data.state === "unknown") return;     // GitHub no contestó: se reintenta en la próxima página
+    sessionStorage.setItem("hangar-update-asked", "1");
+    if (data.state !== "behind" || document.querySelector("dialog[open]")) return;
+    const list = dialog.querySelector(".js-news");
+    (data.changes || []).forEach((text) => {
+      const item = document.createElement("li");
+      item.textContent = text;
+      list.appendChild(item);
+    });
+    list.hidden = !(data.changes || []).length;
+    if (data.can_update === false) {
+      dialog.querySelector(".js-news-branch").hidden = false;
+      document.getElementById("update-now").hidden = true;
+    }
+    document.getElementById("update-later").addEventListener("click", () => dialog.close());
+    dialog.showModal();
+  }, 800);
+})();
+
 // Páginas de OpenStack con algo en marcha: se recargan solas hasta que termina,
 // salvo que estés escribiendo en algún formulario
 (() => {

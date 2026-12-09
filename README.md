@@ -477,8 +477,10 @@ y se **restaura** (la actual se guarda al lado como `hangar.antes-de-restaurar.d
 
 Si hay una versión nueva en GitHub, Estado enseña el botón **Actualizar**: hace
 el `git pull` por ti (solo si es un avance limpio, sin pisar cambios tuyos, y
-siempre desde el repositorio oficial por HTTPS). Al terminar, cierra Hangar y
-vuelve a abrirlo.
+siempre desde el repositorio oficial por HTTPS) y Hangar se reinicia solo.
+Además, **al abrir Hangar** sale una ventana si hay versión nueva, con lo que
+trae y el botón **Actualizar ahora**; «Ahora no» la deja tranquila hasta la
+próxima vez que lo abras.
 
 Si OpenStack no te sale, Estado trae la guía **Cómo activar OpenStack en
 Hangar**, paso a paso y con los pasos que ya tienes hechos marcados. En *Nueva

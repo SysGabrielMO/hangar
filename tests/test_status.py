@@ -259,3 +259,33 @@ def test_update_banner_only_when_there_is_new_code(client, monkeypatch, tmp_db):
     page = client.get("/status").text
     assert 'id="update-banner" hidden' not in page
     assert "Reiniciar Hangar" in page
+
+
+def test_version_news_lists_what_is_coming(client, monkeypatch):
+    calls = []
+
+    def git(*args, **kwargs):
+        calls.append(args[0])
+        return (0, "OpenStack: más rápido\nRecetas de cloud-init\n") if args[0] == "log" else (0, "")
+    monkeypatch.setattr(health, "remote_version", lambda force=False: {"state": "behind", "remote": "bbb1234"})
+    monkeypatch.setattr(health, "local_version", lambda: {"repo": True, "branch": "main"})
+    monkeypatch.setattr(health, "_git", git)
+    monkeypatch.setattr(health, "_news_cache", ("", []))
+    data = client.get("/api/version/news").json()
+    assert data["changes"] == ["OpenStack: más rápido", "Recetas de cloud-init"] and data["can_update"]
+    client.get("/api/version/news")
+    assert calls.count("fetch") == 1                 # lo de esa versión ya se bajó
+
+
+def test_version_news_when_up_to_date_or_on_another_branch(client, monkeypatch):
+    monkeypatch.setattr(health, "remote_version", lambda force=False: {"state": "current"})
+    assert "changes" not in client.get("/api/version/news").json()
+    monkeypatch.setattr(health, "remote_version", lambda force=False: {"state": "behind", "remote": "ccc"})
+    monkeypatch.setattr(health, "local_version", lambda: {"repo": True, "branch": "pruebas"})
+    monkeypatch.setattr(health, "incoming_changes", lambda remote: [])
+    assert client.get("/api/version/news").json()["can_update"] is False
+
+
+def test_every_page_has_the_update_dialog(client):
+    page = client.get("/status").text
+    assert 'id="update-dialog"' in page and 'action="/status/update"' in page
