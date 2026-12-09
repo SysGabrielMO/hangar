@@ -22,11 +22,13 @@ def test_index_has_sections_modules_machines_and_networks(client, monkeypatch):
 
 def test_slow_networks_do_not_block_the_index(client, monkeypatch):
     import time
+    # Solo se mide la espera por las redes: lo demás, al instante (en CI no hay libvirt ni Docker)
+    monkeypatch.setattr(search, "list_all", lambda: ([], {}))
     monkeypatch.setattr(search, "LOCAL_WAIT", 0.05)
-    monkeypatch.setattr(search, "_local_networks", lambda: time.sleep(0.5) or [])
+    monkeypatch.setattr(search, "_local_networks", lambda: time.sleep(3) or [])
     started = time.monotonic()
     assert client.get("/api/search-index").status_code == 200
-    assert time.monotonic() - started < 0.4
+    assert time.monotonic() - started < 2
 
 
 def test_openstack_part(client, monkeypatch):
