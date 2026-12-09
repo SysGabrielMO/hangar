@@ -20,7 +20,7 @@
   <thead><tr><th>IP flotante</th><th>Red</th><th>Asociada a</th><th></th></tr></thead>
   <tbody>
   {% for ip in ips %}
-    <tr>
+    <tr id="f-{{ ip.id }}">
       <td><button class="copy" type="button" data-copy="{{ ip.ip }}" title="Copiar la IP">{{ ip.ip }}{{ icon("copy") }}</button></td>
       <td class="muted">{{ ip.net }}</td>
       <td>

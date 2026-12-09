@@ -42,7 +42,7 @@
   <thead><tr><th>Nombre</th><th>Tipo</th><th>Huella</th><th></th></tr></thead>
   <tbody>
   {% for k in keys %}
-    <tr>
+    <tr id="k-{{ k.name }}">
       <td><strong>{{ k.name }}</strong></td>
       <td class="muted">{{ k.type or "ssh" }}</td>
       <td class="mono small">{{ k.fingerprint }}</td>

@@ -24,7 +24,7 @@
   <thead><tr><th>Imagen</th><th>Estado</th><th>Tamaño</th><th>Visibilidad</th><th>Creada</th><th></th></tr></thead>
   <tbody>
   {% for i in images %}
-    <tr>
+    <tr id="i-{{ i.id }}">
       <td><strong>{{ i.name }}</strong>
         {% if i.snapshot_of %}<div class="muted small">imagen de {{ i.snapshot_of }}</div>{% elif i.is_snapshot %}<div class="muted small">imagen de una instancia</div>{% endif %}</td>
       <td>{{ status(i.status) }}</td>

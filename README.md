@@ -126,6 +126,16 @@ Vuelve a ejecutarlo cada vez que cambie `scripts/hangar-lxc-helper`.
 Al modificar un contenedor, el ayudante guarda antes una copia del config en
 `/var/lib/lxc/NOMBRE/config.hangar.bak`.
 
+## Buscador (Ctrl+K)
+
+Desde cualquier página, **Ctrl+K** (o la tecla **/**, o *Buscar…* en la barra
+lateral) abre un buscador para saltar a cualquier cosa escribiendo su nombre:
+máquinas (también por IP o descripción), secciones, módulos, redes de libvirt y
+Docker y, si tienes OpenStack, sus redes, routers, grupos de seguridad,
+volúmenes, imágenes, pares de claves e IPs flotantes. Da igual mayúsculas o
+tildes; con las flechas te mueves y con Enter vas, y lo que buscabas se
+resalta en la página. Dentro de una terminal, Ctrl+K sigue siendo de bash.
+
 ## Qué se aplica en caliente
 
 | | CPU / memoria | Disco |

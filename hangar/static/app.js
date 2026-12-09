@@ -130,6 +130,140 @@ function showUpdateBanner(state) {
   }, 800);
 })();
 
+// --- Buscador global (Ctrl+K) ------------------------------------------------
+// Pide el índice al abrirse (lo de OpenStack llega aparte, cuando conteste la
+// nube) y filtra aquí mientras escribes: sin tildes ni mayúsculas, y primero lo
+// que empieza por lo escrito.
+(() => {
+  const dialog = document.getElementById("search-dialog");
+  const input = document.getElementById("search-input");
+  const list = document.getElementById("search-results");
+  if (!dialog || !input || !list || typeof dialog.showModal !== "function") return;
+  const status = dialog.querySelector(".js-search-status");
+  const sprite = dialog.dataset.icons;
+  const plain = (text) => (text || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  let items = [], loadedAt = 0, shown = [], active = 0;
+
+  const load = async () => {
+    if (Date.now() - loadedAt < 30000) return;
+    loadedAt = Date.now();
+    status.textContent = "· cargando…";
+    try {
+      const data = await (await fetch("/api/search-index", { cache: "no-store" })).json();
+      items = data.items.map((item) => ({ ...item, key: plain(`${item.t} ${item.s} ${item.g}`), name: plain(item.t) }));
+      render();
+      status.textContent = data.openstack ? "· buscando también en OpenStack…" : "";
+      if (data.openstack) {
+        const cloud = await (await fetch("/api/search-index?part=openstack", { cache: "no-store" })).json();
+        items = items.concat(cloud.items.map((item) => ({ ...item, key: plain(`${item.t} ${item.s} ${item.g}`), name: plain(item.t) })));
+        status.textContent = cloud.items.length ? "" : "· OpenStack no ha contestado";
+        render();
+      }
+    } catch (error) {
+      loadedAt = 0;
+      status.textContent = "· no se pudo cargar";
+    }
+  };
+
+  const score = (item, words) => {
+    let total = 0;
+    for (const word of words) {
+      if (item.name === word) total += 100;
+      else if (item.name.startsWith(word)) total += 60;
+      else if (item.name.includes(word)) total += 30;
+      else if (` ${item.key}`.includes(` ${word}`)) total += 10;   // el resto, por principio de palabra
+      else return -1;
+    }
+    return total + (item.g === "Máquina" ? 5 : 0);
+  };
+
+  const render = () => {
+    const words = plain(input.value).split(/\s+/).filter(Boolean);
+    shown = words.length
+      ? items.map((item) => [score(item, words), item]).filter(([s]) => s >= 0)
+          .sort((a, b) => b[0] - a[0] || a[1].t.localeCompare(b[1].t)).slice(0, 40).map(([, item]) => item)
+      : items.filter((item) => ["Sección", "OpenStack"].includes(item.g));
+    active = Math.min(active, Math.max(shown.length - 1, 0));
+    list.innerHTML = "";
+    shown.forEach((item, index) => {
+      const li = document.createElement("li");
+      li.id = `search-${index}`;
+      li.setAttribute("role", "option");
+      li.className = index === active ? "active" : "";
+      li.innerHTML = `<svg class="icon" aria-hidden="true"><use href="${sprite}#${item.i || "list"}"/></svg>`
+        + '<span class="palette-text"><strong></strong><small class="muted"></small></span><span class="tag"></span>';
+      li.querySelector("strong").textContent = item.t;
+      li.querySelector("small").textContent = item.s;
+      li.querySelector(".tag").textContent = item.g;
+      li.addEventListener("mousemove", () => { if (active !== index) { active = index; mark(); } });
+      li.addEventListener("click", () => go(item));
+      list.appendChild(li);
+    });
+    if (!shown.length) {
+      list.innerHTML = `<li class="palette-empty muted">${items.length ? "Nada con ese nombre" : "Cargando…"}</li>`;
+    }
+    mark();
+  };
+
+  const mark = () => {
+    [...list.children].forEach((li, index) => li.classList.toggle("active", index === active));
+    const current = list.children[active];
+    if (current && shown.length) {
+      input.setAttribute("aria-activedescendant", current.id);
+      current.scrollIntoView({ block: "nearest" });
+    }
+  };
+
+  const go = (item) => {
+    dialog.close();
+    const url = new URL(item.u, location.href);
+    if (url.pathname === location.pathname && url.search === location.search && url.hash) {
+      location.hash = url.hash;               // misma página: solo saltar al elemento
+    } else {
+      location.href = item.u;
+    }
+  };
+
+  const open = () => {
+    if (dialog.open) return;
+    if (document.querySelector("dialog[open]")) return;   // otra ventana abierta
+    input.value = "";
+    active = 0;
+    render();
+    dialog.showModal();
+    input.focus();
+    load();
+  };
+
+  input.addEventListener("input", () => { active = 0; render(); });
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!shown.length) return;
+      active = (active + (event.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length;
+      mark();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      if (shown[active]) go(shown[active]);
+    }
+  });
+  dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+  document.addEventListener("click", (event) => {
+    if (event.target.closest(".js-open-search")) open();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.target.closest?.(".xterm")) return;   // en la terminal, Ctrl+K es de bash
+    const typing = event.target.closest?.("input, textarea, select, [contenteditable]");
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      open();
+    } else if (event.key === "/" && !typing && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      open();
+    }
+  });
+})();
+
 // Páginas de OpenStack con algo en marcha: se recargan solas hasta que termina,
 // salvo que estés escribiendo en algún formulario
 (() => {

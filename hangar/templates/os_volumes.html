@@ -27,7 +27,7 @@
   <thead><tr><th>Volumen</th><th>Tamaño</th><th>Estado</th><th>Conectado a</th><th></th></tr></thead>
   <tbody>
   {% for v in volumes %}
-    <tr>
+    <tr id="v-{{ v.id }}">
       <td><strong>{{ v.name }}</strong>{% if v.bootable %} <span class="tag">arranque</span>{% endif %}
         {% if v.description %}<div class="muted small">{{ v.description }}</div>{% endif %}</td>
       <td class="nowrap">{{ v.size }} GB</td>

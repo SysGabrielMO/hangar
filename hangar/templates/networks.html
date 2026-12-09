@@ -29,7 +29,7 @@
   {% if libvirt_nets %}
   <div class="net-grid">
     {% for n in libvirt_nets %}
-    <article class="card net-card {{ 'inactive' if not n.active }}">
+    <article class="card net-card {{ 'inactive' if not n.active }}" id="net-libvirt-{{ n.name }}">
       <header class="net-head">
         <div class="net-title">
           <span class="dot {{ 'running' if n.active else 'stopped' }}" title="{{ 'Activa' if n.active else 'Inactiva' }}"></span>
@@ -92,7 +92,7 @@
 <h2 class="section-title">Otros bridges del host · {{ bridges | length }}</h2>
 <div class="net-grid">
   {% for n in bridges %}
-  <article class="card net-card">
+  <article class="card net-card" id="net-bridge-{{ n.name }}">
     <header class="net-head">
       <div class="net-title"><span class="dot running"></span><h3 class="mono">{{ n.name }}</h3><span class="tag">Bridge</span></div>
     </header>
@@ -108,7 +108,7 @@
   {% if docker_nets %}
   <div class="net-grid">
     {% for n in docker_nets %}
-    <article class="card net-card">
+    <article class="card net-card" id="net-docker-{{ n.name }}">
       <header class="net-head">
         <div class="net-title">
           <span class="dot running"></span>

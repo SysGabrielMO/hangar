@@ -19,6 +19,9 @@
   <aside class="sidebar">
     <a href="/" class="brand"><span class="brand-mark">{{ icon("logo") }}</span>Hangar</a>
     <a href="/new/kvm" class="btn primary side-new">{{ icon("plus") }} Nueva máquina</a>
+    <button type="button" class="side-search js-open-search" title="Buscar en todo Hangar">
+      {{ icon("search") }}<span>Buscar…</span><kbd>Ctrl K</kbd>
+    </button>
 
     <nav class="nav" aria-label="Principal">
       <a href="/" class="nav-item {{ 'active' if (path == '/' and not active_module) or path.startswith('/m/') }}">
@@ -125,6 +128,18 @@
       <button class="btn primary" type="submit" id="update-now">Actualizar ahora</button>
     </div>
   </form>
+</dialog>
+{# Buscador global: Ctrl+K (o /) desde cualquier página #}
+<dialog class="modal palette" id="search-dialog" aria-label="Buscar en Hangar" data-icons="{{ static('icons.svg') }}">
+  <div class="palette-input">
+    {{ icon("search") }}
+    <input type="search" id="search-input" placeholder="Busca una máquina, red, volumen, sección…"
+           autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true"
+           aria-controls="search-results" aria-autocomplete="list">
+    <kbd>Esc</kbd>
+  </div>
+  <ul class="palette-results" id="search-results" role="listbox"></ul>
+  <p class="palette-foot muted small"><kbd>↑</kbd><kbd>↓</kbd> moverse · <kbd>Enter</kbd> abrir <span class="js-search-status"></span></p>
 </dialog>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <script src="{{ static('app.js') }}"></script>

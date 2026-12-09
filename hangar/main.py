@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import cloudinit, console, db, health, jobs, metrics, modules, networks, openstack_ui, topology, version
+from . import cloudinit, console, db, health, jobs, metrics, modules, networks, openstack_ui, search, topology, version
 from .common import (ACCESS_TOKEN, BASE, NO_MODULE, SETTINGS_SECTIONS, TOKEN_COOKIE, back,
                      driver_or_404, find_machine, host_allowed, host_stats, invalidate_list,
                      list_all, machine_name, pop_notices, push_notice, safe_next, same_origin,
@@ -58,6 +58,7 @@ app.include_router(networks.router)
 app.include_router(modules.router)
 app.include_router(health.router)
 app.include_router(openstack_ui.router)
+app.include_router(search.router)
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
