@@ -8,6 +8,24 @@ como **aplicación de escritorio** (ventana propia) o desde el **navegador**.
 Se ejecuta siempre con tu usuario, **nunca con sudo** (solo se usa sudo para
 instalar paquetes y, si usas LXC, el ayudante del paso 4).
 
+## Cómo es
+
+![Portada: todas las máquinas, agrupadas por módulo, con su estado, consumo e IP](docs/img/portada.png)
+
+<table>
+<tr>
+<td width="50%"><img src="docs/img/maquina.png" alt="Ficha de una máquina"><br><b>Ficha de una máquina</b>: encender, apagar, consola, red, consumo, snapshots y notas.</td>
+<td width="50%"><img src="docs/img/nueva-openstack.png" alt="Crear una instancia de OpenStack"><br><b>Nueva instancia de OpenStack</b>: red, IP flotante, grupos, clave y recetas de cloud-init en un paso.</td>
+</tr>
+<tr>
+<td><img src="docs/img/topologia.png" alt="Topología de red de OpenStack"><br><b>Topología de red</b>, como la de Horizon.</td>
+<td><img src="docs/img/grupos-seguridad.png" alt="Grupos de seguridad"><br><b>Grupos de seguridad</b> y sus reglas, sin salir de Hangar.</td>
+</tr>
+<tr>
+<td colspan="2"><img src="docs/img/buscador.png" alt="Buscador global"><br><b>Buscador (Ctrl+K)</b>: salta a cualquier máquina, red o sección escribiendo su nombre.</td>
+</tr>
+</table>
+
 ## Instalar la aplicación de escritorio, paso a paso
 
 Probado en Debian 13; en Ubuntu los paquetes se llaman igual.
